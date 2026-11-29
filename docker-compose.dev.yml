@@ -1,7 +1,7 @@
 # Local development database. Production uses MONGODB_URI from the environment.
 services:
   mongo:
-    image: mongo:8
+    image: mongo:8.2  # 8.0 does not start on Linux kernel 6.19+ (SERVER-121912)
     container_name: fetch-mongo-dev
     restart: unless-stopped
     ports:

@@ -19,7 +19,7 @@ services:
 
   # Local database until a MongoDB Atlas URI is set in .env (then this service is unused).
   mongo:
-    image: mongo:8
+    image: mongo:8.2  # 8.0 does not start on Linux kernel 6.19+ (SERVER-121912)
     restart: unless-stopped
     volumes:
       - mongo-data:/data/db
