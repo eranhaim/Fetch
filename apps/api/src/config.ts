@@ -1,0 +1,35 @@
+import path from "node:path";
+import { z } from "zod";
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  HOST: z.string().default("127.0.0.1"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
+  UPLOAD_DIR: z.string().default("uploads"),
+  WEB_DIST: z.string().optional(),
+  /** The root admin password for /admin. Without it, only admins from the database can sign in. */
+  ADMIN_PASSWORD: z.string().optional(),
+  TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+});
+
+function loadConfig() {
+  const parsed = envSchema.safeParse(process.env);
+  if (!parsed.success) {
+    console.error("Invalid environment configuration:");
+    for (const issue of parsed.error.issues) console.error(`  ${issue.path.join(".")}: ${issue.message}`);
+    process.exit(1);
+  }
+  const env = parsed.data;
+  return {
+    ...env,
+    isProd: env.NODE_ENV === "production",
+    uploadDir: path.resolve(env.UPLOAD_DIR),
+    webDist: env.WEB_DIST ? path.resolve(env.WEB_DIST) : null,
+  };
+}
+
+export const config = loadConfig();

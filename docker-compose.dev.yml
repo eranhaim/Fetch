@@ -1,0 +1,13 @@
+# Local development database. Production uses MONGODB_URI from the environment.
+services:
+  mongo:
+    image: mongo:8
+    container_name: fetch-mongo-dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27019:27017"
+    volumes:
+      - fetch-mongo-data:/data/db
+
+volumes:
+  fetch-mongo-data:

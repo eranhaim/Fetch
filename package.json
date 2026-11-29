@@ -1,0 +1,25 @@
+{
+  "name": "fetch",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev -w @fetch/api\" \"npm run dev -w @fetch/web\"",
+    "build": "npm run build -w @fetch/web",
+    "start": "npm run start -w @fetch/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:up": "docker compose -f docker-compose.dev.yml up -d",
+    "db:down": "docker compose -f docker-compose.dev.yml down",
+    "seed": "npm run seed -w @fetch/api"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "typescript": "^7.0.2"
+  }
+}

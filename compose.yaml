@@ -1,0 +1,30 @@
+# Production (Vultr server). Secrets come from .env next to this file (never committed).
+# Deploy: git pull --ff-only && docker compose up -d --build
+name: fetch
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/fetch}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8097}:4000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mongo:
+        condition: service_started
+
+  # Local database until a MongoDB Atlas URI is set in .env (then this service is unused).
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+
+volumes:
+  uploads:
+  mongo-data:
