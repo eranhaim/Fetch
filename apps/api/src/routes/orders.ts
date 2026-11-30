@@ -2,17 +2,19 @@ import {
   addDays,
   objectId,
   orderCreateSchema,
+  orderItemsUpdateSchema,
   orderListQuerySchema,
   supplierOrderStatusSchema,
 } from "@fetch/shared";
 import type { FastifyInstance } from "fastify";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { auth } from "../lib/auth.ts";
+import { auth, requireTeam } from "../lib/auth.ts";
+import { retryOrderSends } from "../lib/whatsapp.ts";
 import { notFound } from "../lib/errors.ts";
 import { toClient } from "../lib/serialize.ts";
 import { Order } from "../models/order.ts";
-import { createOrder, updateSupplierOrderStatus } from "../services/orders.ts";
+import { cancelOrder, changeSupplierOrderItems, createOrder, updateSupplierOrderStatus } from "../services/orders.ts";
 
 const orderParams = z.object({ id: objectId });
 const supplierOrderParams = z.object({ id: objectId, supplierId: objectId });
@@ -59,10 +61,42 @@ export async function orderRoutes(app: FastifyInstance) {
     return { order: toClient(order) };
   });
 
+  /** Manual status change: only the Fetch team (the bot updates statuses by itself). */
   app.patch("/api/orders/:id/suppliers/:supplierId", async (request) => {
     const { id, supplierId } = supplierOrderParams.parse(request.params);
     const { status, note } = supplierOrderStatusSchema.parse(request.body);
-    const order = await updateSupplierOrderStatus(auth(request), id, supplierId, status, note);
+    const order = await updateSupplierOrderStatus(requireTeam(request), id, supplierId, status, note);
+    return { order: toClient(order) };
+  });
+
+  /** Lower quantities or remove products of one supplier part. */
+  app.patch("/api/orders/:id/suppliers/:supplierId/items", async (request) => {
+    const { id, supplierId } = supplierOrderParams.parse(request.params);
+    const { items } = orderItemsUpdateSchema.parse(request.body);
+    const order = await changeSupplierOrderItems(auth(request), id, supplierId, items);
+    return { order: toClient(order) };
+  });
+
+  /** Cancel one supplier part. */
+  app.post("/api/orders/:id/suppliers/:supplierId/cancel", async (request) => {
+    const { id, supplierId } = supplierOrderParams.parse(request.params);
+    return { order: toClient(await cancelOrder(auth(request), id, supplierId)) };
+  });
+
+  /** Cancel the whole order (all open supplier parts). */
+  app.post("/api/orders/:id/cancel", async (request) => {
+    const { id } = orderParams.parse(request.params);
+    return { order: toClient(await cancelOrder(auth(request), id)) };
+  });
+
+  /** Send a failed supplier part again. */
+  app.post("/api/orders/:id/suppliers/:supplierId/retry", async (request) => {
+    const { id, supplierId } = supplierOrderParams.parse(request.params);
+    const ctx = auth(request);
+    const exists = await Order.exists({ _id: id, accountId: ctx.accountId });
+    if (!exists) throw notFound("ההזמנה");
+    await retryOrderSends(new Types.ObjectId(id), new Types.ObjectId(supplierId));
+    const order = await Order.findById(id).lean();
     return { order: toClient(order) };
   });
 }

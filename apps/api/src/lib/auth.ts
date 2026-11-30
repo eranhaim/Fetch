@@ -57,6 +57,7 @@ export async function startSession(
   request: FastifyRequest,
   reply: FastifyReply,
   user: { _id: Types.ObjectId; accountId: Types.ObjectId },
+  options: { impersonatedBy?: string } = {},
 ): Promise<void> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
@@ -67,6 +68,7 @@ export async function startSession(
     expiresAt,
     userAgent: String(request.headers["user-agent"] ?? "").slice(0, 300),
     ip: request.ip,
+    impersonatedBy: options.impersonatedBy ?? null,
   });
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -87,6 +89,8 @@ export interface AuthContext {
   userId: Types.ObjectId;
   accountId: Types.ObjectId;
   role: "owner" | "member" | "admin";
+  /** The Fetch admin who entered this account; null for the business itself. */
+  managedBy: string | null;
 }
 
 /** preHandler hook: loads the session and the user, or answers 401. */
@@ -94,7 +98,7 @@ export async function requireAuth(request: FastifyRequest): Promise<void> {
   const token = request.cookies[SESSION_COOKIE];
   if (!token) throw new HttpError(401, "נדרשת התחברות");
   const session = await Session.findOne({ tokenHash: hashToken(token), expiresAt: { $gt: new Date() } })
-    .select({ userId: 1 })
+    .select({ userId: 1, impersonatedBy: 1 })
     .lean();
   if (!session) throw new HttpError(401, "פג תוקף ההתחברות. נא להתחבר מחדש.");
   const user = await User.findById(session.userId).select({ accountId: 1, role: 1 }).lean();
@@ -105,6 +109,7 @@ export async function requireAuth(request: FastifyRequest): Promise<void> {
     userId: user._id,
     accountId: user.accountId,
     role: user.role as AuthContext["role"],
+    managedBy: session.impersonatedBy ?? null,
   };
 }
 
@@ -112,4 +117,11 @@ export async function requireAuth(request: FastifyRequest): Promise<void> {
 export function auth(request: FastifyRequest): AuthContext {
   if (!request.auth) throw new HttpError(401, "נדרשת התחברות");
   return request.auth;
+}
+
+/** Suppliers and business details are managed only by the Fetch team (inside an account they entered). */
+export function requireTeam(request: FastifyRequest): AuthContext {
+  const ctx = auth(request);
+  if (!ctx.managedBy) throw new HttpError(403, "רק צוות Fetch יכול לשנות את זה. פנו אלינו ונעדכן.");
+  return ctx;
 }

@@ -1,12 +1,17 @@
 import { buildApp } from "./app.ts";
 import { config } from "./config.ts";
 import { connectDb, disconnectDb } from "./db.ts";
+import { initPhotoQueue } from "./lib/photos.ts";
+import { startOutboxWorker } from "./lib/whatsapp.ts";
 
 await connectDb(config.MONGODB_URI);
 const app = await buildApp();
+const stopWorker = startOutboxWorker(app.log);
+await initPhotoQueue(app.log);
 
 async function shutdown(signal: string) {
   app.log.info(`${signal} received, shutting down`);
+  stopWorker();
   await app.close();
   await disconnectDb();
   process.exit(0);

@@ -54,6 +54,8 @@ const supplierOrderSchema = new Schema(
     messageText: { type: String, default: "" },
     sentAt: { type: Date, default: null },
     sendAttempts: { type: Number, default: 0 },
+    /** WhatsApp message ids sent for this part (to match the supplier's quoted replies). */
+    messageIds: { type: [String], default: [] },
     lastError: { type: String, default: "" },
   },
   { _id: false },

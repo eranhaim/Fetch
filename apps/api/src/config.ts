@@ -10,6 +10,12 @@ const envSchema = z.object({
   WEB_DIST: z.string().optional(),
   /** The root admin password for /admin. Without it, only admins from the database can sign in. */
   ADMIN_PASSWORD: z.string().optional(),
+  /** Claude API key: price-list reading and product photo search. Without it, these features are off. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  /** The Python WhatsApp bot service (one Fetch number). Without it, orders wait in the outbox. */
+  WHATSAPP_SERVICE_URL: z.string().optional(),
+  /** Shared secret between the API and the WhatsApp service. */
+  WHATSAPP_SECRET: z.string().optional(),
   TRUST_PROXY: z
     .enum(["true", "false"])
     .default("false")

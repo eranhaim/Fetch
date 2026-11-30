@@ -1,4 +1,4 @@
-import { formatILS, formatQty, lineTotal, roundQty, unitMeta, type Product, type Supplier } from "@fetch/shared";
+import { formatILS, formatQty, roundQty, unitMeta, type Product, type Supplier } from "@fetch/shared";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -7,7 +7,7 @@ import { cn } from "../lib/cn.ts";
 import { productStep, useCart, useQuantity } from "../lib/cart.ts";
 import { useToggleProduct } from "../lib/queries.ts";
 import { HeartIcon, InfoIcon, MinusIcon, PlusIcon } from "./icons.tsx";
-import { priceChangedRecently } from "./ProductCard.tsx";
+import { priceChangedRecently, useGross } from "./ProductCard.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Sheet } from "./ui/Sheet.tsx";
 import { ProductImage } from "./Visuals.tsx";
@@ -44,7 +44,8 @@ function ProductSheetBody({ product, supplier, onClose }: { product: Product; su
   useEffect(() => setText(String(quantity)), [quantity]);
 
   const change = (next: number) => setLocal(Math.max(0, roundQty(next)));
-  const total = lineTotal({ unitPrice: product.price, quantity, priceIncludesVat: product.priceIncludesVat });
+  const gross = useGross(product);
+  const total = Math.round(gross * quantity);
 
   const submit = () => {
     setQuantity(product.id, quantity);
@@ -57,7 +58,7 @@ function ProductSheetBody({ product, supplier, onClose }: { product: Product; su
   return (
     <div>
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface md:aspect-[16/10]">
-        <ProductImage product={product} category={supplier.category} />
+        <ProductImage product={product} />
       </div>
 
       <div className="space-y-4 p-5 md:p-6">
@@ -79,9 +80,9 @@ function ProductSheetBody({ product, supplier, onClose }: { product: Product; su
             </motion.button>
           </div>
           <p className="mt-2 text-xl font-semibold text-brand-700 tabular">
-            {formatILS(product.price)}
+            {formatILS(gross)}
             <span className="ms-1.5 text-sm font-normal text-muted">
-              ל{unit.label} · {product.priceIncludesVat ? "כולל מע״מ" : "לפני מע״מ"}
+              ל{unit.label} · כולל מע״מ
             </span>
           </p>
         </div>

@@ -18,7 +18,9 @@ import { SupplierEditPage } from "./pages/manage/SupplierEditPage.tsx";
 import { SuppliersManagePage } from "./pages/manage/SuppliersManagePage.tsx";
 
 // Less used pages load on demand.
-const ImportPage = lazy(() => import("./pages/manage/ImportPage.tsx").then((m) => ({ default: m.ImportPage })));
+const PriceListPage = lazy(() => import("./pages/manage/PriceListPage.tsx").then((m) => ({ default: m.PriceListPage })));
+const InvoicesPage = lazy(() => import("./pages/InvoicesPage.tsx").then((m) => ({ default: m.InvoicesPage })));
+const InsightsPage = lazy(() => import("./pages/InsightsPage.tsx").then((m) => ({ default: m.InsightsPage })));
 const AdminApp = lazy(() => import("./admin/AdminApp.tsx").then((m) => ({ default: m.AdminApp })));
 
 const suspense = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
@@ -48,7 +50,9 @@ export const router = createBrowserRouter([
       { path: "manage", element: <SuppliersManagePage /> },
       { path: "manage/suppliers/new", element: <SupplierEditPage /> },
       { path: "manage/suppliers/:supplierId", element: <SupplierEditPage /> },
-      { path: "manage/import", element: suspense(<ImportPage />) },
+      { path: "manage/pricelist", element: suspense(<PriceListPage />) },
+      { path: "invoices", element: suspense(<InvoicesPage />) },
+      { path: "insights", element: suspense(<InsightsPage />) },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <NotFound /> },
     ],

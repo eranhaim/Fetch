@@ -1,4 +1,4 @@
-import { addDays, formatILS, israelNow, nextDeliveryDate, WEEKDAYS, weekdayOf } from "@fetch/shared";
+import { addDays, formatDeliveryLong, formatILS, israelNow, nextDeliveryDate } from "@fetch/shared";
 import { motion } from "motion/react";
 import { useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
@@ -71,7 +71,7 @@ export function CheckoutPage() {
 
   return (
     <Page>
-      <PageHeader title="אישור ההזמנה" subtitle="בדקו, בחרו מועדי אספקה ושלחו לכל הספקים בלחיצה אחת" back="/cart" />
+      <PageHeader title="אישור ההזמנה" subtitle="בדקו את ההזמנה ושלחו לכל הספקים בלחיצה אחת" back="/cart" />
       <div className={cn(container, "grid grid-cols-1 gap-6 pt-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start")}>
         <div className="space-y-4">
           <section className="rounded-3xl border border-line p-5">
@@ -99,13 +99,13 @@ export function CheckoutPage() {
           <TotalsBox totals={cart.totals} vatRate={vatRate} itemCount={cart.itemCount} />
           <div className="flex gap-2.5 rounded-2xl bg-white p-3.5 text-sm text-ink/80">
             <WhatsAppIcon className="mt-0.5 size-5 shrink-0 text-whatsapp" />
-            <span>ההזמנה תתפצל לפי ספקים. כל ספק יקבל הודעת וואטסאפ עם המוצרים שלו בלבד.</span>
+            <span>ההזמנה תתפצל לפי ספקים, והבוט של Fetch ישלח לכל ספק הודעת וואטסאפ עם המוצרים שלו בלבד.</span>
           </div>
           {missingPhone.length > 0 && (
             <div className="flex gap-2 rounded-2xl bg-amber-50 p-3.5 text-sm text-amber-900">
               <WarningIcon className="mt-0.5 size-4 shrink-0" />
               <span>
-                אין מספר וואטסאפ ל: {missingPhone.map((g) => g.supplier.name).join(", ")}. אפשר להזמין ולהוסיף מספר אחר כך.
+                אין מספר וואטסאפ ל: {missingPhone.map((g) => g.supplier.name).join(", ")}. צוות Fetch יוסיף אותו, וההזמנה תישלח.
               </span>
             </div>
           )}
@@ -121,9 +121,6 @@ export function CheckoutPage() {
 
 function SupplierCheckout({ group, choice, onChange }: { group: CartGroup; choice: SupplierChoice; onChange: (patch: Partial<SupplierChoice>) => void }) {
   const [showNotes, setShowNotes] = useState(false);
-  const today = israelNow().iso;
-  const days = Array.from({ length: 8 }, (_, i) => addDays(today, i + 1));
-  const deliveryDays = group.supplier.deliveryDays;
   const selectedDate = choice.date || defaultDate(group.supplier);
 
   return (
@@ -145,35 +142,11 @@ function SupplierCheckout({ group, choice, onChange }: { group: CartGroup; choic
         <MinimumWarning group={group} />
       </div>
 
-      <p className="mb-2 mt-4 flex items-center gap-1.5 text-sm font-medium text-ink/80">
-        <CalendarIcon className="size-4" /> מועד אספקה מבוקש
+      <p className="mt-4 flex items-center gap-2 rounded-xl bg-brand-50 px-3.5 py-2.5 text-[15px] text-brand-800">
+        <CalendarIcon className="size-4" />
+        אספקה: <b>{formatDeliveryLong(selectedDate)}</b>
+        <span className="text-sm text-brand-700/70">· המועד הקרוב של הספק</span>
       </p>
-      <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 pb-1">
-        {days.map((iso) => {
-          const weekday = weekdayOf(iso);
-          const isDeliveryDay = deliveryDays.length === 0 || deliveryDays.includes(weekday);
-          const selected = selectedDate === iso;
-          const [, m, d] = iso.split("-");
-          return (
-            <button
-              key={iso}
-              type="button"
-              onClick={() => onChange({ date: iso })}
-              aria-pressed={selected}
-              className={cn(
-                "relative flex w-16 shrink-0 flex-col items-center rounded-2xl border py-2.5 transition active:scale-95",
-                selected ? "border-brand-500 bg-brand-500 text-white shadow-float" : isDeliveryDay ? "border-line bg-white hover:border-brand-300" : "border-transparent bg-surface text-ink/40",
-              )}
-            >
-              <span className="text-xs">{iso === addDays(today, 1) ? "מחר" : `יום ${WEEKDAYS[weekday]!.short}`}</span>
-              <span className="text-lg font-bold tabular">{d}</span>
-              <span className="text-[11px] opacity-70 tabular">{m}</span>
-              {isDeliveryDay && !selected && deliveryDays.length > 0 && <span className="absolute top-1.5 end-1.5 size-1.5 rounded-full bg-brand-500" />}
-            </button>
-          );
-        })}
-      </div>
-      {deliveryDays.length > 0 && <p className="mt-1.5 text-xs text-muted">נקודה ירוקה = יום אספקה של הספק</p>}
 
       {group.supplier.orderNotes && <p className="mt-3 rounded-xl bg-surface px-3 py-2 text-sm text-ink/75">הערה קבועה: {group.supplier.orderNotes}</p>}
 

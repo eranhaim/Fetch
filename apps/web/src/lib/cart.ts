@@ -1,6 +1,6 @@
 import {
   computeTotals,
-  lineTotal,
+  grossPrice,
   roundQty,
   sumTotals,
   unitMeta,
@@ -60,7 +60,7 @@ export interface CartGroup {
   supplier: Supplier;
   lines: CartLine[];
   totals: Totals;
-  /** How much is missing (agorot, before VAT) to reach the supplier's minimum order. */
+  /** Line totals are including VAT. How much is missing (agorot, before VAT) to reach the supplier's minimum order. */
   missingToMinimum: number;
 }
 
@@ -78,7 +78,8 @@ export function buildCart(items: Record<string, number>, catalog: CatalogRespons
   for (const [productId, quantity] of Object.entries(items)) {
     const product = productById.get(productId);
     if (!product || quantity <= 0) continue;
-    const line = { product, quantity, lineTotal: lineTotal({ unitPrice: product.price, quantity, priceIncludesVat: product.priceIncludesVat }) };
+    // The owner sees prices including VAT (partners' request).
+    const line = { product, quantity, lineTotal: Math.round(grossPrice(product.price, product.priceIncludesVat, vatRate) * quantity) };
     const list = linesBySupplier.get(product.supplierId) ?? [];
     list.push(line);
     linesBySupplier.set(product.supplierId, list);
@@ -101,6 +102,10 @@ export function buildCart(items: Record<string, number>, catalog: CatalogRespons
     itemCount: groups.reduce((n, g) => n + g.lines.length, 0),
     unitCount: groups.reduce((n, g) => n + g.lines.reduce((m, l) => m + l.quantity, 0), 0),
   };
+}
+
+export function useVatRate(): number {
+  return useMe().data?.account.vatRate ?? 0.18;
 }
 
 export function useCartSummary(): CartSummary {

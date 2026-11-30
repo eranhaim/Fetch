@@ -259,7 +259,7 @@ async function seed() {
     for (const p of products) productIdByName.set(p.name, p._id.toString());
   }
 
-  const ctx = { userId: user._id, accountId: account._id, role: "owner" as const };
+  const ctx = { userId: user._id, accountId: account._id, role: "owner" as const, managedBy: null };
   const today = israelNow().iso;
   for (const [daysAgo, status, lines] of PAST_ORDERS) {
     const when = new Date(`${addDays(today, -daysAgo)}T07:30:00+02:00`);

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/helmet": "^13.2.0",
     "@fastify/multipart": "^10.1.9",
@@ -18,7 +19,9 @@
     "@fetch/shared": "*",
     "fastify": "^5.12.8",
     "mongoose": "^9.13.1",
+    "pdf-lib": "^1.17.1",
     "sharp": "^0.35.6",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
   },
   "devDependencies": {

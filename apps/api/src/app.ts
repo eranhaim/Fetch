@@ -15,12 +15,14 @@ import { accountRoutes } from "./routes/account.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { catalogRoutes } from "./routes/catalog.ts";
-import { importRoutes } from "./routes/import.ts";
 import { orderRoutes } from "./routes/orders.ts";
 import { productRoutes } from "./routes/products.ts";
 import { statsRoutes } from "./routes/stats.ts";
 import { supplierRoutes } from "./routes/suppliers.ts";
 import { uploadRoutes } from "./routes/uploads.ts";
+import { invoiceRoutes } from "./routes/invoices.ts";
+import { priceListRoutes } from "./routes/pricelist.ts";
+import { whatsappRoutes } from "./routes/whatsapp.ts";
 
 export async function buildApp() {
   const app = Fastify({
@@ -65,6 +67,7 @@ export async function buildApp() {
 
   await app.register(authRoutes);
   await app.register(adminRoutes);
+  await app.register(whatsappRoutes);
   await app.register(async (protectedApp) => {
     protectedApp.addHook("preHandler", requireAuth);
     await protectedApp.register(accountRoutes);
@@ -73,8 +76,9 @@ export async function buildApp() {
     await protectedApp.register(productRoutes);
     await protectedApp.register(orderRoutes);
     await protectedApp.register(statsRoutes);
-    await protectedApp.register(importRoutes);
     await protectedApp.register(uploadRoutes);
+    await protectedApp.register(priceListRoutes);
+    await protectedApp.register(invoiceRoutes);
   });
 
   // Production: serve the built web app, with SPA fallback to index.html.

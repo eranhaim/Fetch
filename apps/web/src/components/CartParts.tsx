@@ -6,19 +6,20 @@ import { cn } from "../lib/cn.ts";
 import { WarningIcon } from "./icons.tsx";
 import { QuantityStepper } from "./Quantity.tsx";
 import { ProductImage } from "./Visuals.tsx";
+import { useGross } from "./ProductCard.tsx";
 
-export function CartLineRow({ line, category }: { line: CartLine; category: string }) {
+export function CartLineRow({ line }: { line: CartLine; category?: string }) {
   const unit = unitMeta(line.product.unit);
+  const gross = useGross(line.product);
   return (
     <motion.li layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, height: 0 }} className="flex items-center gap-3 py-3">
       <div className="size-14 shrink-0 overflow-hidden rounded-xl bg-surface">
-        <ProductImage product={line.product} category={category} />
+        <ProductImage product={line.product} />
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-medium">{line.product.name}</div>
         <div className="text-[13px] text-muted tabular">
-          {formatILS(line.product.price)} ל{unit.label}
-          {line.product.priceIncludesVat && " (כולל מע״מ)"}
+          {formatILS(gross)} ל{unit.label}
         </div>
       </div>
       <div className="flex flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-4">

@@ -13,6 +13,7 @@ import { errorMessage, fieldErrors } from "../../lib/api.ts";
 import { normalizeText } from "../../lib/catalog.ts";
 import { cn } from "../../lib/cn.ts";
 import { useCatalog, useDeleteSupplier, useSaveSupplier, useToggleProduct } from "../../lib/queries.ts";
+import { useIsTeam } from "../../lib/queries-extra.ts";
 import { ProductEditSheet } from "./ProductEditSheet.tsx";
 
 type Form = Required<Omit<SupplierInput, "minOrder" | "deliveryFee">> & { minOrder: number | null; deliveryFee: number | null };
@@ -68,6 +69,7 @@ function SupplierForm({ supplierId, initial, products }: { supplierId?: string; 
   const save = useSaveSupplier();
   const remove = useDeleteSupplier();
   const [form, setForm] = useState<Form>(initial);
+  const isTeam = useIsTeam();
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
@@ -118,13 +120,18 @@ function SupplierForm({ supplierId, initial, products }: { supplierId?: string; 
         title={supplierId ? initial.name : "ספק חדש"}
         back="/manage"
         actions={
-          <Button onClick={submit} loading={save.isPending} size="sm">
-            שמירה
-          </Button>
+          isTeam ? (
+            <Button onClick={submit} loading={save.isPending} size="sm">
+              שמירה
+            </Button>
+          ) : undefined
         }
       />
       <div className={cn(container, "grid grid-cols-1 gap-5 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start")}>
-        <div className="space-y-5">
+        <fieldset disabled={!isTeam} className="min-w-0 space-y-5">
+          {!isTeam && (
+            <p className="rounded-2xl bg-surface px-4 py-3 text-sm text-muted">פרטי הספק מנוהלים על ידי צוות Fetch. לשינוי, פנו אלינו. את המוצרים והמחירים אפשר לעדכן כאן.</p>
+          )}
           <FormSection title="פרטי הספק">
             <Field label="שם הספק" error={errors.name}>
               {(id) => <Input id={id} value={form.name} onChange={(e) => set("name", e.target.value)} invalid={!!errors.name} placeholder="לדוגמה: מחלבת הגבעה" />}
@@ -209,12 +216,12 @@ function SupplierForm({ supplierId, initial, products }: { supplierId?: string; 
             </Field>
           </FormSection>
 
-          {supplierId && (
+          {supplierId && isTeam && (
             <Button variant="danger" onClick={deleteSupplier} loading={remove.isPending} className="w-full">
               <TrashIcon className="size-4" /> מחיקת הספק
             </Button>
           )}
-        </div>
+        </fieldset>
 
         {supplierId ? (
           <ProductsPanel supplierId={supplierId} category={form.category} products={products} />
@@ -245,8 +252,8 @@ function ProductsPanel({ supplierId, category, products }: { supplierId: string;
         <h2 className="flex-1 text-lg font-bold">
           מוצרים ומחירים <span className="font-normal text-muted">({products.length})</span>
         </h2>
-        <LinkButton to={`/manage/import?supplier=${supplierId}`} variant="ghost" size="sm">
-          <SpreadsheetIcon className="size-4" /> אקסל
+        <LinkButton to={`/manage/pricelist?supplier=${supplierId}`} variant="ghost" size="sm">
+          <SpreadsheetIcon className="size-4" /> מחירון
         </LinkButton>
         <Button size="sm" onClick={() => setEditing("new")}>
           <PlusIcon className="size-4" /> מוצר
@@ -263,7 +270,7 @@ function ProductsPanel({ supplierId, category, products }: { supplierId: string;
           <li key={p.id} className={cn("flex items-center gap-3 py-2.5", p.hidden && "opacity-50")}>
             <button type="button" onClick={() => setEditing(p)} className="flex min-w-0 flex-1 items-center gap-3 text-start">
               <div className="size-12 shrink-0 overflow-hidden rounded-xl bg-surface">
-                <ProductImage product={p} category={category} />
+                <ProductImage product={p} />
               </div>
               <div className="min-w-0">
                 <div className="truncate font-medium">{p.name}</div>

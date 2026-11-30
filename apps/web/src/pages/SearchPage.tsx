@@ -2,7 +2,7 @@ import { supplierCategoryMeta } from "@fetch/shared";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { CloseIcon, SearchIcon } from "../components/icons.tsx";
-import { ProductCard } from "../components/ProductCard.tsx";
+import { ProductList, ProductRow } from "../components/ProductCard.tsx";
 import { ProductSheet } from "../components/ProductSheet.tsx";
 import { EmptyState } from "../components/ui/Feedback.tsx";
 import { Page, container } from "../components/ui/Page.tsx";
@@ -95,12 +95,12 @@ export function SearchPage() {
                 <h2 className="mb-4 text-lg font-bold">
                   מוצרים <span className="font-normal text-muted">({products.length})</span>
                 </h2>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-4 xl:grid-cols-5">
-                  {products.slice(0, 60).map((product) => {
+                <ProductList>
+                  {products.slice(0, 80).map((product) => {
                     const supplier = supplierById.get(product.supplierId)!;
-                    return <ProductCard key={product.id} product={product} supplier={supplier} onOpen={() => setOpenProduct(product.id)} showSupplier />;
+                    return <ProductRow key={product.id} product={product} supplier={supplier} onOpen={() => setOpenProduct(product.id)} showSupplier />;
                   })}
-                </div>
+                </ProductList>
               </section>
             )}
           </div>

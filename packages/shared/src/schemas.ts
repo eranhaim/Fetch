@@ -210,3 +210,49 @@ export const importSchema = z.object({
   rows: z.array(importRowSchema).min(1, "הקובץ ריק").max(5000, "עד 5,000 שורות בקובץ"),
 });
 export type ImportInput = z.input<typeof importSchema>;
+
+// ── Price list (AI import) ──────────────────────────────────────────
+
+export const priceListApplySchema = z.object({
+  /** Products to create or update. `productId` set = update. */
+  items: z
+    .array(
+      z.object({
+        productId: objectId.optional(),
+        supplierId: objectId.optional(),
+        /** Only for the Fetch team: a supplier that does not exist yet is created by name. */
+        supplierName: text(80).optional(),
+        name: text(120).min(1),
+        price: agorot,
+        priceIncludesVat: z.boolean().optional(),
+        unit: z.enum(UNIT_IDS).optional(),
+        packSize: z.number().positive().max(100_000).optional(),
+        sku: text(60).optional(),
+        category: text(60).optional(),
+      }),
+    )
+    .max(5000),
+  deleteProductIds: z.array(objectId).max(5000).default([]),
+});
+export type PriceListApplyInput = z.input<typeof priceListApplySchema>;
+
+// ── Order changes ───────────────────────────────────────────────────
+
+/** New quantities for lines of one supplier part. Only decreases; 0 removes the line. */
+export const orderItemsUpdateSchema = z.object({
+  items: z.array(z.object({ productId: objectId, quantity: z.number().min(0).max(100_000) })).min(1).max(1000),
+});
+
+// ── Invoices ────────────────────────────────────────────────────────
+
+export const monthKey = z.string().regex(/^\d{4}-\d{2}$/, "חודש לא תקין");
+
+export const invoiceUpdateSchema = z.object({
+  supplierId: z.union([objectId, z.literal("")]).optional(),
+  month: monthKey.optional(),
+  note: text(300).optional(),
+});
+
+export const trendQuerySchema = z.object({
+  months: z.coerce.number().int().refine((m) => [1, 3, 6, 12].includes(m), "טווח לא תקין").default(3),
+});

@@ -6,25 +6,30 @@ import { BRAND } from "../lib/brand.ts";
 import { useCartSummary } from "../lib/cart.ts";
 import { cn } from "../lib/cn.ts";
 import { useMe } from "../lib/queries.ts";
-import { CartIcon, HomeIcon, LogoMark, MapPinIcon, OrdersIcon, SearchIcon, SettingsIcon, StoreIcon } from "./icons.tsx";
+import { CartIcon, HomeIcon, LogoMark, MapPinIcon, OrdersIcon, ReceiptIcon, SearchIcon, SettingsIcon, StoreIcon, TrendUpIcon } from "./icons.tsx";
 import { container } from "./ui/Page.tsx";
 
 const NAV = [
   { to: "/", label: "בית", icon: HomeIcon, end: true },
-  { to: "/search", label: "חיפוש", icon: SearchIcon, end: false },
   { to: "/orders", label: "הזמנות", icon: OrdersIcon, end: false },
-  { to: "/manage", label: "ספקים", icon: StoreIcon, end: false },
+  { to: "/manage", label: "מחירון", icon: StoreIcon, end: false },
+  { to: "/invoices", label: "חשבוניות", icon: ReceiptIcon, end: false },
+  { to: "/insights", label: "מעקב", icon: TrendUpIcon, end: false },
   { to: "/settings", label: "חשבון", icon: SettingsIcon, end: false },
 ] as const;
 
+/** Phones: 5 tabs (the account page links to the others). */
+const MOBILE_NAV = NAV.filter((n) => n.to !== "/insights");
+
 /** Pages without the floating cart bar. */
-const NO_CART_BAR = ["/cart", "/checkout", "/manage", "/settings"];
+const NO_CART_BAR = ["/cart", "/checkout", "/manage", "/settings", "/invoices", "/insights"];
 
 export function AppShell() {
   const { pathname } = useLocation();
   const showCartBar = !NO_CART_BAR.some((p) => pathname.startsWith(p));
   return (
     <div className="min-h-dvh bg-white">
+      <TeamBanner />
       <DesktopHeader />
       <main className="pb-40 md:pb-28">
         <Outlet />
@@ -79,13 +84,13 @@ function DesktopHeader() {
         )}
 
         <nav className="ms-auto flex items-center gap-1">
-          {NAV.filter((n) => n.to !== "/search").map((item) => (
+          {NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                cn("rounded-full px-4 py-2 text-[15px] font-medium transition", isActive ? "bg-brand-50 text-brand-700" : "text-ink/75 hover:bg-surface hover:text-ink")
+                cn("rounded-full px-3 py-2 text-[15px] font-medium transition xl:px-4", isActive ? "bg-brand-50 text-brand-700" : "text-ink/75 hover:bg-surface hover:text-ink")
               }
             >
               {item.label}
@@ -112,7 +117,7 @@ function MobileNav() {
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line/80 bg-white/90 backdrop-blur-xl md:hidden">
       <div className="grid h-16 grid-cols-5">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+        {MOBILE_NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end} className="relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium">
             {({ isActive }) => (
               <>
@@ -166,5 +171,17 @@ function CartBar() {
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/** Shown when a Fetch admin entered the account: full editing of suppliers and details. */
+function TeamBanner() {
+  const { data: me } = useMe();
+  if (!me?.managedBy) return null;
+  return (
+    <div className="relative z-50 flex items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-[13px] text-white">
+      <span className="size-2 rounded-full bg-amber-400" />
+      מצב צוות Fetch ({me.managedBy}) · עריכה מלאה של {me.account.businessName}
+    </div>
   );
 }

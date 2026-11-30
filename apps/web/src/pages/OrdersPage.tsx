@@ -1,4 +1,4 @@
-import { formatDateTime, formatILS, type SupplierOrderStatus } from "@fetch/shared";
+import { formatDateTime, formatILS, type Order, type SupplierOrderStatus } from "@fetch/shared";
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -32,7 +32,12 @@ export function OrdersPage() {
   }, [orders]);
 
   const match = FILTERS.find((f) => f.id === filter)!.match;
-  const visible = (orders ?? []).filter((o) => match(orderStatusSummary(o)) && (!supplierId || o.supplierOrders.some((so) => so.supplierId === supplierId)));
+  // With a supplier selected, only that supplier's part counts (status, amount).
+  const visible = (orders ?? []).filter((o) => {
+    if (!supplierId) return match(orderStatusSummary(o));
+    const part = o.supplierOrders.find((so) => so.supplierId === supplierId);
+    return part !== undefined && match(part.status);
+  });
 
   return (
     <Page>
@@ -61,7 +66,9 @@ export function OrdersPage() {
         <div className="mt-5 space-y-3">
           {isPending &&
             Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-24 rounded-3xl" />)}
-          {visible.map((order, i) => (
+          {supplierId &&
+            visible.map((order, i) => <SupplierPartRow key={order.id} order={order} supplierId={supplierId} index={i} />)}
+          {!supplierId && visible.map((order, i) => (
             <motion.div key={order.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 10) * 0.03 }}>
               <Link to={`/orders/${order.id}`} className="flex items-center gap-4 rounded-3xl border border-line p-4 transition hover:border-gray-300 hover:shadow-card md:p-5">
                 <div className="flex -space-x-3 space-x-reverse">
@@ -92,5 +99,28 @@ export function OrdersPage() {
         </div>
       </div>
     </Page>
+  );
+}
+
+/** One supplier's part of an order (when the list is filtered by supplier). */
+function SupplierPartRow({ order, supplierId, index }: { order: Order; supplierId: string; index: number }) {
+  const part = order.supplierOrders.find((so) => so.supplierId === supplierId)!;
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index, 10) * 0.03 }}>
+      <Link to={`/orders/${order.id}`} className="flex items-center gap-4 rounded-3xl border border-line p-4 transition hover:border-gray-300 hover:shadow-card md:p-5">
+        <SupplierLogo supplier={{ name: part.supplierName, category: part.supplierCategory, logoUrl: part.supplierLogoUrl }} size={44} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[17px] font-bold">{part.supplierName}</span>
+            <StatusBadge status={part.status} />
+          </div>
+          <p className="mt-0.5 truncate text-sm text-muted">
+            הזמנה #{order.number} · {formatDateTime(order.createdAt)} · {part.items.length} מוצרים
+          </p>
+        </div>
+        <div className="text-end text-[17px] font-bold tabular">{formatILS(part.total)}</div>
+        <ForwardIcon className="hidden size-5 text-muted sm:block" />
+      </Link>
+    </motion.div>
   );
 }

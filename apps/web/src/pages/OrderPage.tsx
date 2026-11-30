@@ -5,17 +5,18 @@ import {
   formatILS,
   formatQty,
   formatVatRate,
+  grossPrice,
+  roundQty,
   unitMeta,
   whatsappLink,
   type Order,
   type SupplierOrder,
-  type SupplierOrderStatus,
 } from "@fetch/shared";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { CopyIcon, ReorderIcon, SuccessIcon, WarningIcon, WhatsAppIcon } from "../components/icons.tsx";
+import { CheckIcon, EditIcon, MinusIcon, PlusIcon, ReorderIcon, SuccessIcon, TrashIcon, WarningIcon, WhatsAppIcon } from "../components/icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { EmptyState, Skeleton, StatusBadge } from "../components/ui/Feedback.tsx";
 import { Page, PageHeader, container } from "../components/ui/Page.tsx";
@@ -24,13 +25,8 @@ import { errorMessage } from "../lib/api.ts";
 import { useCart } from "../lib/cart.ts";
 import { cn } from "../lib/cn.ts";
 import { mergeItems, reorderToCart } from "../lib/orders.ts";
-import { useCatalog, useOrder, useUpdateSupplierOrderStatus } from "../lib/queries.ts";
-
-const MANUAL_STATUSES: { id: SupplierOrderStatus; label: string }[] = [
-  { id: "confirmed", label: "הספק אישר" },
-  { id: "supplied", label: "סופק" },
-  { id: "cancelled", label: "בוטל" },
-];
+import { useCatalog, useOrder } from "../lib/queries.ts";
+import { useCancelOrder, useChangeOrderItems, useRetrySend, useSystemStatus } from "../lib/queries-extra.ts";
 
 export function OrderPage() {
   const { orderId } = useParams();
@@ -38,6 +34,7 @@ export function OrderPage() {
   const { data: order, isPending, error } = useOrder(orderId);
   const { data: catalog } = useCatalog();
   const replace = useCart((s) => s.replace);
+  const cancel = useCancelOrder();
   const navigate = useNavigate();
   const isNew = params.get("new") === "1";
 
@@ -51,7 +48,7 @@ export function OrderPage() {
   }
   if (error || !order) return <EmptyState emoji="🧾" title="ההזמנה לא נמצאה" text={error?.message} />;
 
-  const pending = order.supplierOrders.filter((so) => so.status === "pending_send" || so.status === "failed");
+  const open = order.supplierOrders.filter((so) => !CLOSED_STATUSES.includes(so.status));
 
   const reorder = () => {
     const result = reorderToCart(order, catalog);
@@ -60,6 +57,11 @@ export function OrderPage() {
       description: result.priceChanges > 0 ? `המחיר של ${result.priceChanges} מוצרים השתנה מאז ההזמנה.` : undefined,
     });
     navigate("/cart");
+  };
+
+  const cancelAll = () => {
+    if (!confirm("לבטל את כל ההזמנה? כל ספק יקבל הודעת ביטול.")) return;
+    cancel.mutate({ orderId: order.id }, { onSuccess: () => toast.success("ההזמנה בוטלה"), onError: (e) => toast.error(errorMessage(e)) });
   };
 
   return (
@@ -89,10 +91,9 @@ export function OrderPage() {
                   <SuccessIcon className="size-12" />
                 </motion.span>
                 <div>
-                  <h2 className="text-2xl font-extrabold">ההזמנה נוצרה!</h2>
+                  <h2 className="text-2xl font-extrabold">ההזמנה נקלטה!</h2>
                   <p className="mt-1 text-white/90">
-                    ההזמנה פוצלה ל-{order.supplierOrders.length} ספקים.{" "}
-                    {pending.length > 0 ? "עכשיו לחצו \"שליחה בוואטסאפ\" ליד כל ספק." : "כל ההזמנות נשלחו."}
+                    ההזמנה פוצלה ל-{order.supplierOrders.length} ספקים. הבוט של Fetch שולח עכשיו לכל ספק הודעת וואטסאפ, והסטטוס יתעדכן כשהספק יאשר.
                   </p>
                 </div>
               </div>
@@ -121,129 +122,170 @@ export function OrderPage() {
             <p className="tabular">
               <span className="text-muted">לפני מע״מ:</span> {formatILS(order.net)} · <span className="text-muted">מע״מ {formatVatRate(order.vatRate)}:</span> {formatILS(order.vat)}
             </p>
-            <p className="text-xl font-bold tabular">סה״כ {formatILS(order.total)}</p>
+            <p className="text-xl font-bold tabular">סה״כ כולל מע״מ {formatILS(order.total)}</p>
           </div>
         </section>
+
+        {open.length > 1 && (
+          <div className="flex justify-center pt-2">
+            <Button variant="danger" onClick={cancelAll} loading={cancel.isPending}>
+              <TrashIcon className="size-4" /> ביטול כל ההזמנה
+            </Button>
+          </div>
+        )}
       </div>
     </Page>
   );
 }
 
 function SupplierOrderCard({ order, supplierOrder: so }: { order: Order; supplierOrder: SupplierOrder }) {
-  const [showMessage, setShowMessage] = useState(false);
-  const update = useUpdateSupplierOrderStatus();
+  const [editing, setEditing] = useState(false);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const change = useChangeOrderItems();
+  const cancel = useCancelOrder();
+  const retry = useRetrySend();
+  const { data: system } = useSystemStatus();
+  const { data: catalog } = useCatalog();
+  // Old orders were saved before the product had a photo: show today's catalog photo.
+  const photo = (productId: string, saved: string) => saved || catalog?.products.find((p) => p.id === productId)?.imageUrl || "";
   const closed = CLOSED_STATUSES.includes(so.status);
+  const replies = (so.statusHistory ?? []).filter((e) => e.note?.startsWith("הספק:"));
+  const botDown = system && system.whatsapp !== "connected";
+  const waiting = so.status === "pending_send" || so.status === "failed";
 
-  const setStatus = (status: SupplierOrderStatus) =>
-    update.mutate({ orderId: order.id, supplierId: so.supplierId, status }, { onError: (error) => toast.error(errorMessage(error)) });
-
-  const send = () => {
-    // Opens the owner's own WhatsApp with the message ready. The automatic sender replaces this later.
-    window.open(whatsappLink(so.whatsappPhone, so.messageText), "_blank", "noopener");
-    if (so.status === "pending_send" || so.status === "failed") setStatus("sent");
+  const startEdit = () => {
+    setQuantities(Object.fromEntries(so.items.map((i) => [i.productId, i.quantity])));
+    setEditing(true);
   };
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(so.messageText);
-    toast.success("ההודעה הועתקה");
+  const saveEdit = () => {
+    const items = so.items.filter((i) => quantities[i.productId] !== i.quantity).map((i) => ({ productId: i.productId, quantity: quantities[i.productId] ?? i.quantity }));
+    if (items.length === 0) return setEditing(false);
+    change.mutate(
+      { orderId: order.id, supplierId: so.supplierId, items },
+      {
+        onSuccess: () => {
+          toast.success("ההזמנה עודכנה. הספק יקבל הודעת עדכון.");
+          setEditing(false);
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    );
+  };
+
+  const cancelPart = () => {
+    if (!confirm(`לבטל את ההזמנה מ${so.supplierName}? הספק יקבל הודעת ביטול.`)) return;
+    cancel.mutate({ orderId: order.id, supplierId: so.supplierId }, { onSuccess: () => toast.success("ההזמנה מהספק בוטלה"), onError: (e) => toast.error(errorMessage(e)) });
   };
 
   return (
-    <section className="overflow-hidden rounded-3xl border border-line">
+    <section className={cn("overflow-hidden rounded-3xl border", so.status === "cancelled" ? "border-line opacity-70" : "border-line")}>
       <div className="flex flex-wrap items-center gap-3 p-4 md:p-5">
         <SupplierLogo supplier={{ name: so.supplierName, category: so.supplierCategory, logoUrl: so.supplierLogoUrl }} size={48} />
         <div className="min-w-0 flex-1">
           <Link to={`/suppliers/${so.supplierId}`} className="text-lg font-bold hover:underline">
             {so.supplierName}
           </Link>
-          <p className="text-sm text-muted">
-            {so.requestedDeliveryDate ? `אספקה מבוקשת: ${formatDeliveryLong(so.requestedDeliveryDate)}` : "ללא מועד מבוקש"}
-          </p>
+          <p className="text-sm text-muted">{so.requestedDeliveryDate ? `אספקה: ${formatDeliveryLong(so.requestedDeliveryDate)}` : "ללא יום אספקה קבוע"}</p>
         </div>
         <StatusBadge status={so.status} />
       </div>
 
       <ul className="divide-y divide-line border-t border-line px-4 md:px-5">
-        {so.items.map((item) => (
-          <li key={item.productId} className="flex items-center gap-3 py-2.5">
-            <div className="size-11 shrink-0 overflow-hidden rounded-lg bg-surface">
-              <ProductImage product={item} category={so.supplierCategory} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{item.name}</div>
-              <div className="text-[13px] text-muted tabular">
-                {formatQty(item.quantity)} × {formatILS(item.unitPrice)} ל{unitMeta(item.unit).label}
+        {so.items.map((item) => {
+          const q = editing ? (quantities[item.productId] ?? item.quantity) : item.quantity;
+          const unitGross = grossPrice(item.unitPrice, item.priceIncludesVat, order.vatRate);
+          const step = unitMeta(item.unit).decimal ? 0.5 : 1;
+          return (
+            <li key={item.productId} className={cn("flex items-center gap-3 py-2.5", editing && q === 0 && "opacity-40")}>
+              <div className="size-11 shrink-0 overflow-hidden rounded-lg bg-white ring-1 ring-black/5">
+                <ProductImage product={{ imageUrl: photo(item.productId, item.imageUrl) }} />
               </div>
-            </div>
-            <div className="font-semibold tabular">{formatILS(item.lineTotal)}</div>
-          </li>
-        ))}
+              <div className="min-w-0 flex-1">
+                <div className={cn("truncate font-medium", editing && q === 0 && "line-through")}>{item.name}</div>
+                <div className="text-[13px] text-muted tabular">
+                  {formatQty(item.quantity)} × {formatILS(unitGross)} ל{unitMeta(item.unit).label}
+                </div>
+              </div>
+              {editing ? (
+                <div className="flex h-9 items-center rounded-full bg-surface">
+                  <button type="button" aria-label="הפחתה" disabled={q <= 0} onClick={() => setQuantities((s) => ({ ...s, [item.productId]: Math.max(0, roundQty(q - step)) }))} className="grid size-9 place-items-center disabled:opacity-30">
+                    {q - step <= 0 ? <TrashIcon className="size-4 text-red-500" /> : <MinusIcon className="size-4" />}
+                  </button>
+                  <span className="min-w-8 text-center font-semibold tabular">{formatQty(q)}</span>
+                  <button type="button" aria-label="החזרה" disabled={q >= item.quantity} onClick={() => setQuantities((s) => ({ ...s, [item.productId]: Math.min(item.quantity, roundQty(q + step)) }))} className="grid size-9 place-items-center disabled:opacity-30">
+                    <PlusIcon className="size-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="font-semibold tabular">{formatILS(Math.round(unitGross * item.quantity))}</div>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface/60 px-4 py-3 text-sm md:px-5">
         <span className="text-muted tabular">
-          {so.deliveryFee > 0 && `משלוח ${formatILS(so.deliveryFee)} · `}לפני מע״מ {formatILS(so.net)} · מע״מ {formatILS(so.vat)}
+          {so.deliveryFee > 0 && `משלוח ${formatILS(so.deliveryFee)} · `}לפני מע״מ {formatILS(so.net)}
         </span>
-        <span className="text-base font-bold tabular">{formatILS(so.total)}</span>
+        <span className="text-base font-bold tabular">{formatILS(so.total)} כולל מע״מ</span>
       </div>
 
-      {!so.whatsappPhone && (
-        <div className="flex items-center gap-2 bg-amber-50 px-4 py-3 text-sm text-amber-900 md:px-5">
-          <WarningIcon className="size-4 shrink-0" />
-          לספק אין מספר וואטסאפ.{" "}
-          <Link to={`/manage/suppliers/${so.supplierId}`} className="font-semibold underline">
-            הוספת מספר
-          </Link>
+      {replies.length > 0 && (
+        <div className="space-y-2 border-t border-line px-4 py-3 md:px-5">
+          {replies.map((r, i) => (
+            <div key={i} className="max-w-md rounded-2xl rounded-ss-sm bg-[#DCF8C6] px-3.5 py-2 text-[14px]">
+              <div className="text-xs font-semibold text-whatsapp-dark">{so.supplierName} · {formatDateTime(r.at)}</div>
+              {r.note?.replace(/^הספק:\s*/, "")}
+            </div>
+          ))}
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-line p-4 md:px-5">
-        {!closed && (
-          <Button variant="whatsapp" onClick={send} disabled={!so.whatsappPhone}>
-            <WhatsAppIcon className="size-5" />
-            {so.status === "pending_send" || so.status === "failed" ? "שליחה בוואטסאפ" : "שליחה שוב"}
+      {so.status === "failed" && (
+        <div className="flex flex-wrap items-center gap-2 bg-red-50 px-4 py-3 text-sm text-red-800 md:px-5">
+          <WarningIcon className="size-4 shrink-0" />
+          <span className="flex-1">השליחה לספק נכשלה. {!so.whatsappPhone && "לספק אין מספר וואטסאפ – צוות Fetch יוסיף אותו."}</span>
+          <Button size="sm" variant="outline" loading={retry.isPending} onClick={() => retry.mutate({ orderId: order.id, supplierId: so.supplierId }, { onError: (e) => toast.error(errorMessage(e)) })}>
+            ניסיון נוסף
           </Button>
-        )}
-        <Button variant="ghost" onClick={() => setShowMessage((v) => !v)}>
-          {showMessage ? "הסתרת ההודעה" : "הצגת ההודעה"}
-        </Button>
-        {!closed && (
-          <div className="ms-auto flex flex-wrap gap-1.5">
-            {MANUAL_STATUSES.filter((s) => s.id !== so.status).map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                disabled={update.isPending}
-                onClick={() => (s.id !== "cancelled" || confirm("לבטל את ההזמנה מהספק הזה?")) && setStatus(s.id)}
-                className={cn(
-                  "h-9 rounded-full border px-3.5 text-sm font-medium transition active:scale-95 disabled:opacity-50",
-                  s.id === "cancelled" ? "border-red-200 text-red-600 hover:bg-red-50" : "border-line hover:bg-surface",
-                )}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <AnimatePresence initial={false}>
-        {showMessage && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="relative m-4 mt-0 rounded-2xl rounded-ss-sm bg-[#DCF8C6] p-4 md:mx-5">
-              <button type="button" onClick={copy} aria-label="העתקת ההודעה" className="absolute end-3 top-3 grid size-9 place-items-center rounded-full bg-white/70 transition hover:bg-white">
-                <CopyIcon className="size-4" />
-              </button>
-              <pre className="whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-ink">{so.messageText}</pre>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {!closed && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line p-4 md:px-5">
+          {editing ? (
+            <>
+              <Button onClick={saveEdit} loading={change.isPending}>
+                <CheckIcon className="size-4" /> שמירת השינויים
+              </Button>
+              <Button variant="ghost" onClick={() => setEditing(false)}>
+                ביטול עריכה
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="secondary" onClick={startEdit}>
+                <EditIcon className="size-4" /> שינוי כמויות / הסרת מוצר
+              </Button>
+              {botDown && waiting && so.whatsappPhone && (
+                <a href={whatsappLink(so.whatsappPhone, so.messageText)} target="_blank" rel="noopener" className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-whatsapp-dark hover:bg-surface">
+                  <WhatsAppIcon className="size-5" /> שליחה ידנית
+                </a>
+              )}
+              <Button variant="ghost" className="ms-auto text-red-600" onClick={cancelPart} loading={cancel.isPending}>
+                <TrashIcon className="size-4" /> ביטול ההזמנה מהספק
+              </Button>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-const CONFETTI = ["🎉", "📦", "✨", "🥐", "🥛", "✅"];
+const CONFETTI = ["🎉", "📦", "✨", "✅"];
 
 function Confetti() {
   return (

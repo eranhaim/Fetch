@@ -1,0 +1,180 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { UNIT_IDS } from "@fetch/shared";
+import { z } from "zod";
+import { config } from "../config.ts";
+import { HttpError } from "./errors.ts";
+
+const MODEL = "claude-opus-5-5";
+/** Server-side fallback when a request is declined (routes by refusal category). */
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+let client: Anthropic | null = null;
+
+function getClient(): Anthropic {
+  if (!config.ANTHROPIC_API_KEY) throw new HttpError(503, "שירות ה-AI לא מוגדר בשרת");
+  client ??= new Anthropic({ apiKey: config.ANTHROPIC_API_KEY });
+  return client;
+}
+
+export const isAiEnabled = () => Boolean(config.ANTHROPIC_API_KEY);
+
+/** Runs tasks with a concurrency limit. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!, index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+// ── Price list extraction ─────────────────────────────────────────────
+
+const ExtractedRow = z.object({
+  supplier: z.string().nullable().describe("Supplier name for this row, if the file says it; else null"),
+  name: z.string().describe("Product name in the original language, cleaned"),
+  price: z.number().describe("Unit price in ILS (shekels), as a number"),
+  price_includes_vat: z.boolean().nullable().describe("true if the price includes VAT, false if before VAT, null if unknown"),
+  unit: z.enum(UNIT_IDS).nullable().describe("Unit of sale"),
+  pack_size: z.number().nullable().describe("Units inside one pack/case, if stated"),
+  sku: z.string().nullable().describe("Product code / SKU / barcode if present"),
+  category: z.string().nullable().describe("Product category or section heading (Hebrew), if present"),
+});
+const ExtractedChunk = z.object({ rows: z.array(ExtractedRow) });
+export type ExtractedRow = z.infer<typeof ExtractedRow>;
+
+const EXTRACT_SYSTEM = `You read supplier price lists of Israeli small businesses (cafés, bars, restaurants).
+The input is spreadsheet rows as text: "row N: cell | cell | ...". Files are messy: titles, empty rows, section headings, several tables.
+Return one entry per orderable product with a price. Skip headings, totals, notes and rows without a price.
+- Keep product names in Hebrew as written, without the price or the code in the name.
+- price: the unit price in shekels as a number (for example "12.90 ₪" -> 12.9). If there are several prices (for example before and after discount), use the price the business pays.
+- price_includes_vat: use the column header or file notes ("כולל מע״מ" / "לפני מע״מ" / "ללא מע״מ"); null if not stated.
+- unit: unit=יחידה/יח׳, kg=ק״ג/קילו, liter=ליטר, case=ארגז, pack=מארז/חבילה, carton=קרטון, bottle=בקבוק, tray=מגש, bag=שק, keg=חבית. null if unclear.
+- category: the section heading above the product, if any.
+- supplier: only when the file shows the supplier per row or per section.`;
+
+/** Extracts product rows from one chunk of spreadsheet text. */
+async function extractChunk(chunk: string, context: string): Promise<ExtractedRow[]> {
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 16000,
+    betas: [FALLBACK_BETA],
+    fallbacks: "default",
+    output_config: { effort: "low", format: betaZodOutputFormat(ExtractedChunk) },
+    system: EXTRACT_SYSTEM,
+    messages: [{ role: "user", content: `${context}\n\nRows:\n${chunk}` }],
+  });
+  if (response.stop_reason === "refusal") throw new HttpError(422, "לא הצלחנו לקרוא את הקובץ");
+  return response.parsed_output?.rows ?? [];
+}
+
+/**
+ * Reads all product rows of a price list. The text is split into chunks of rows,
+ * each with the first rows of its sheet as context (the headers), and read in parallel.
+ */
+export async function extractPriceList(sheets: { name: string; lines: string[] }[], knownSuppliers: string[]): Promise<ExtractedRow[]> {
+  const CHUNK = 90;
+  const jobs: { chunk: string; context: string }[] = [];
+  for (const sheet of sheets) {
+    const header = sheet.lines.slice(0, 4).join("\n");
+    for (let start = 0; start < sheet.lines.length; start += CHUNK) {
+      jobs.push({
+        chunk: sheet.lines.slice(start, start + CHUNK).join("\n"),
+        context:
+          `Sheet: "${sheet.name}". First rows of this sheet (for column meaning):\n${header}` +
+          (knownSuppliers.length ? `\nKnown suppliers of this business: ${knownSuppliers.join(", ")}` : ""),
+      });
+    }
+  }
+  const results = await mapLimit(jobs, 4, (job) => extractChunk(job.chunk, job.context));
+  return results.flat().filter((r) => r.name.trim() && Number.isFinite(r.price) && r.price >= 0);
+}
+
+// ── Photo check (vision) ──────────────────────────────────────────────
+
+const PhotoPick = z.object({
+  good: z.array(z.number().int()).describe("Indexes of the good photos, best first"),
+});
+
+/**
+ * Looks at candidate photos and keeps only clean, realistic photos of the product
+ * (web pages often use a logo or a banner as their main image).
+ */
+export async function pickProductPhotos(product: string, images: string[]): Promise<number[]> {
+  if (images.length === 0) return [];
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  images.forEach((data, index) => {
+    content.push({ type: "text", text: `Photo ${index}:` });
+    content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } });
+  });
+  content.push({
+    type: "text",
+    text: `Product: "${product}" (Israeli food / supply business catalog).
+Which photos are a clean, realistic photo of this product (or, for fresh food and generic items, of this kind of product)?
+Reject: logos, icons, drawings, banners, screenshots of web pages or price lists, collages of many products, photos where the product is small or unclear, people.
+Return the indexes of the good photos, best first (a clean packshot on a plain background is best). Return an empty list if none is good.`,
+  });
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 2000,
+    betas: [FALLBACK_BETA],
+    fallbacks: "default",
+    output_config: { effort: "low", format: betaZodOutputFormat(PhotoPick) },
+    messages: [{ role: "user", content }],
+  });
+  const good = response.parsed_output?.good ?? [];
+  return [...new Set(good)].filter((i) => i >= 0 && i < images.length);
+}
+
+// ── Product photo search ──────────────────────────────────────────────
+
+const GENERIC_HINT =
+  "\nNo exact match was found before: now any clean, realistic photo of this KIND of product is fine (fresh produce, a generic sandwich...). Search in English too, and prefer stock-photo or shop pages.";
+
+/** Asks Claude to search the web and return product pages and image URLs for one product. */
+export async function searchProductPhotos(query: { name: string; description: string; supplier: string; category: string }, generic = false): Promise<{ images: string[]; pages: string[] }> {
+  const anthropic = getClient();
+  const prompt = `Find a real, good-quality product photo for this product, sold in Israel:
+Product: ${query.name}
+${query.description ? `Details: ${query.description}\n` : ""}Category: ${query.category || "-"}
+Supplier type: ${query.supplier || "-"}
+
+Search the web (Israeli supermarket and wholesale sites, manufacturer sites, or international shops for generic items).
+Prefer a clean packshot of the exact product (white background), not a recipe, logo, banner or person.${generic ? GENERIC_HINT : ""}
+Answer ONLY with JSON: {"images": [direct image URLs you saw, best first], "pages": [product page URLs, best first]} - up to 5 each.`;
+
+  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: prompt }];
+  let text = "";
+  // Server tools can pause a long turn; send it back to let the server continue (max 3 times).
+  for (let round = 0; round < 3; round++) {
+    const response = await anthropic.beta.messages.create({
+      model: MODEL,
+      max_tokens: 8000,
+      betas: [FALLBACK_BETA],
+      fallbacks: "default",
+      output_config: { effort: "low" },
+      tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 3 }],
+      messages,
+    });
+    text = response.content
+      .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n");
+    if (response.stop_reason !== "pause_turn") break;
+    messages.push({ role: "assistant", content: response.content });
+  }
+  const json = text.match(/\{[\s\S]*\}/)?.[0];
+  if (!json) return { images: [], pages: [] };
+  try {
+    const parsed = JSON.parse(json) as { images?: unknown; pages?: unknown };
+    const urls = (v: unknown) => (Array.isArray(v) ? v.filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u)).slice(0, 5) : []);
+    return { images: urls(parsed.images), pages: urls(parsed.pages) };
+  } catch {
+    return { images: [], pages: [] };
+  }
+}

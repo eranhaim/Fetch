@@ -12,6 +12,8 @@ const sessionSchema = new Schema(
     expiresAt: { type: Date, required: true },
     userAgent: { type: String, default: "" },
     ip: { type: String, default: "" },
+    /** The name of the Fetch admin who entered this account, or null for the owner. */
+    impersonatedBy: { type: String, default: null },
   },
   { timestamps: true },
 );

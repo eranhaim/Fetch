@@ -1,0 +1,182 @@
+"""
+Fetch WhatsApp bot: one Fetch number, linked by QR code as a WhatsApp "linked device" (neonize / whatsmeow).
+
+HTTP API (internal Docker network only, every call needs the X-Fetch-Secret header):
+  GET  /health   -> {"ok": true}                       (no secret; for the Docker health check)
+  GET  /status   -> {"state": "connected"|"qr"|"disconnected", "qr": "<svg data uri>", "phone": "9725..."}
+  POST /send     {"to": "9725...", "text": "..."} -> {"id": "<message id>"}
+  POST /logout   -> {"ok": true}   (unlinks the device; a new QR appears)
+
+Incoming private text messages are posted to the Fetch API (API_EVENTS_URL) as
+  {"type": "message", "from": "<phone>", "text": "...", "quotedId": "<id of the quoted message>"}.
+Only messages are forwarded; the API stores only what belongs to supplier orders.
+"""
+
+import hmac
+import json
+import logging
+import os
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import segno
+from neonize.client import NewClient
+from neonize.events import ConnectedEv, LoggedOutEv, MessageEv
+from neonize.utils import build_jid
+
+SECRET = os.environ.get("FETCH_SECRET", "")
+EVENTS_URL = os.environ.get("API_EVENTS_URL", "http://app:4000/api/internal/whatsapp/events")
+DB_PATH = os.environ.get("DB_PATH", "/data/fetch-bot.db")
+PORT = int(os.environ.get("PORT", "8000"))
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("fetch-bot")
+
+state = {"state": "disconnected", "qr": None, "phone": None}
+lock = threading.Lock()
+client: NewClient | None = None
+
+
+def set_state(**values):
+    with lock:
+        state.update(values)
+
+
+def post_event(payload: dict) -> None:
+    """Sends an incoming message to the Fetch API (with retries)."""
+    body = json.dumps(payload).encode()
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(EVENTS_URL, data=body, method="POST", headers={"content-type": "application/json", "x-fetch-secret": SECRET})
+            urllib.request.urlopen(request, timeout=15).read()
+            return
+        except Exception as error:  # noqa: BLE001 - log and retry
+            log.warning("event post failed (%s): %s", attempt + 1, error)
+            time.sleep(2 * (attempt + 1))
+
+
+def make_client() -> NewClient:
+    # neonize uses the name as a file name in the working folder: run inside the data folder.
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    os.chdir(os.path.dirname(DB_PATH) or ".")
+    bot = NewClient(os.path.basename(DB_PATH))
+
+    def on_qr(_client: NewClient, data: bytes) -> None:
+        set_state(state="qr", qr=segno.make_qr(data.decode()).svg_data_uri(scale=6, border=2), phone=None)
+        log.info("new QR code is ready (scan it in /admin)")
+
+    bot.event.qr(on_qr)
+
+    @bot.event(ConnectedEv)
+    def on_connected(c: NewClient, _event: ConnectedEv) -> None:
+        phone = None
+        try:
+            phone = c.get_me().JID.User
+        except Exception:  # noqa: BLE001
+            pass
+        set_state(state="connected", qr=None, phone=phone)
+        log.info("connected as %s", phone)
+
+    @bot.event(LoggedOutEv)
+    def on_logged_out(_c: NewClient, _event: LoggedOutEv) -> None:
+        set_state(state="disconnected", qr=None, phone=None)
+        log.warning("logged out from the phone")
+
+    @bot.event(MessageEv)
+    def on_message(_c: NewClient, event: MessageEv) -> None:
+        source = event.Info.MessageSource
+        if source.IsFromMe or source.IsGroup:
+            return
+        message = event.Message
+        text = message.conversation or message.extendedTextMessage.text
+        if not text:
+            return
+        # With WhatsApp's "LID" addressing, the phone number is in SenderAlt.
+        sender = source.SenderAlt if source.Sender.Server == "lid" and source.SenderAlt.User else source.Sender
+        quoted = message.extendedTextMessage.contextInfo.stanzaID or None
+        payload = {"type": "message", "from": sender.User, "text": text}
+        if quoted:
+            payload["quotedId"] = quoted
+        threading.Thread(target=post_event, args=(payload,), daemon=True).start()
+
+    return bot
+
+
+def run_client() -> None:
+    """Keeps the WhatsApp connection alive; reconnects after errors and after logout (new QR)."""
+    global client
+    while True:
+        try:
+            client = make_client()
+            client.connect()  # Blocks while connected.
+        except Exception as error:  # noqa: BLE001
+            log.error("client stopped: %s", error)
+        set_state(state="disconnected", phone=None)
+        time.sleep(5)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args) -> None:  # noqa: A002 - quiet access log
+        return
+
+    def reply(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorized(self) -> bool:
+        given = self.headers.get("x-fetch-secret", "")
+        if SECRET and hmac.compare_digest(given, SECRET):
+            return True
+        self.reply(401, {"error": "unauthorized"})
+        return False
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/health":
+            return self.reply(200, {"ok": True})
+        if not self.authorized():
+            return None
+        if self.path == "/status":
+            with lock:
+                return self.reply(200, dict(state))
+        return self.reply(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self.authorized():
+            return None
+        length = int(self.headers.get("content-length", "0") or 0)
+        data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if self.path == "/send":
+            if state["state"] != "connected" or client is None:
+                return self.reply(503, {"error": "WhatsApp is not connected"})
+            to, text = str(data.get("to", "")), str(data.get("text", ""))
+            if not to.isdigit() or not text:
+                return self.reply(400, {"error": "bad request"})
+            try:
+                response = client.send_message(build_jid(to), text)
+                return self.reply(200, {"id": response.ID})
+            except Exception as error:  # noqa: BLE001
+                log.warning("send to %s failed: %s", to, error)
+                return self.reply(502, {"error": str(error)[:300]})
+        if self.path == "/logout":
+            try:
+                if client is not None:
+                    client.logout()
+            except Exception as error:  # noqa: BLE001
+                log.warning("logout failed: %s", error)
+            set_state(state="disconnected", qr=None, phone=None)
+            return self.reply(200, {"ok": True})
+        return self.reply(404, {"error": "not found"})
+
+
+if __name__ == "__main__":
+    if not SECRET:
+        raise SystemExit("FETCH_SECRET is required")
+    threading.Thread(target=run_client, daemon=True).start()
+    log.info("HTTP API on :%s", PORT)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

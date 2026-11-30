@@ -80,6 +80,8 @@ export interface User {
 export interface MeResponse {
   user: User;
   account: Account;
+  /** Set when a Fetch admin entered this account (full editing rights). */
+  managedBy: string | null;
 }
 
 export interface Supplier {
@@ -122,6 +124,8 @@ export interface Product {
   hidden: boolean;
   orderCount: number;
   lastOrderedAt: string | null;
+  imageStatus: ImageStatus;
+  imageCandidates: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -205,4 +209,68 @@ export interface ImportResult {
 export interface ApiErrorBody {
   message: string;
   issues?: { path: string; message: string }[];
+}
+
+export type ImageStatus = "none" | "searching" | "found" | "failed";
+
+export interface PriceListChange {
+  key: string;
+  kind: "new" | "price" | "same" | "unknown_supplier";
+  productId?: string;
+  supplierId?: string;
+  supplierName: string;
+  name: string;
+  oldPrice?: number;
+  price: number;
+  priceIncludesVat: boolean;
+  unit?: string;
+  packSize?: number;
+  sku?: string;
+  category?: string;
+}
+
+export interface PriceListPreview {
+  fileName: string;
+  rowsRead: number;
+  changes: PriceListChange[];
+  /** Products in the catalog (of the suppliers in the file) that the file does not have. */
+  missing: { productId: string; supplierId: string; supplierName: string; name: string; price: number }[];
+}
+
+export interface PriceListResult {
+  created: number;
+  updated: number;
+  deleted: number;
+  suppliersCreated: number;
+}
+
+export interface Invoice {
+  id: string;
+  supplierId: string | null;
+  month: string;
+  note: string;
+  mime: string;
+  createdAt: string;
+}
+
+export interface TrendPoint {
+  key: string;
+  label: string;
+  total: number;
+  net: number;
+  orders: number;
+  bySupplier: Record<string, number>;
+}
+
+export interface TrendResponse {
+  months: number;
+  points: TrendPoint[];
+  suppliers: { supplierId: string; name: string; category: string; total: number; previousTotal: number }[];
+  total: number;
+  previousTotal: number;
+  orders: number;
+}
+
+export interface SystemStatus {
+  whatsapp: "connected" | "disconnected" | "qr" | "unavailable";
 }

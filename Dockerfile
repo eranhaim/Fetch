@@ -30,7 +30,7 @@ COPY packages/shared packages/shared
 COPY apps/api/package.json apps/api/
 COPY apps/api/src apps/api/src
 COPY --from=web-build /app/apps/web/dist apps/web/dist
-RUN mkdir -p /data/uploads && chown -R node:node /data
+RUN mkdir -p /data/uploads /data/private && chown -R node:node /data
 USER node
 WORKDIR /app/apps/api
 EXPOSE 4000

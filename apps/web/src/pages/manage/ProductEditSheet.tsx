@@ -1,17 +1,16 @@
 import { UNITS, productCreateSchema, unitMeta, type Product, type UnitId } from "@fetch/shared";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { TrashIcon } from "../../components/icons.tsx";
+import { SearchIcon, TrashIcon } from "../../components/icons.tsx";
 import { ImageUpload } from "../../components/ImageUpload.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { Field, Input, MoneyInput, NumberInput, Switch, Textarea } from "../../components/ui/Form.tsx";
 import { Sheet } from "../../components/ui/Sheet.tsx";
-import { ProductImage } from "../../components/Visuals.tsx";
+import { useSearchPhotos } from "../../lib/queries-extra.ts";
 import { errorMessage } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
 import { useDeleteProduct, useSaveProduct } from "../../lib/queries.ts";
 
-const EMOJIS = ["🥛", "🧀", "🧈", "🥚", "🥐", "🍞", "🥪", "🍪", "☕", "🍵", "🥤", "💧", "🍷", "🍺", "🥬", "🍅", "🥒", "🍋", "🥩", "🍗", "🐟", "🌾", "🧊", "📦", "🧻", "🧴", "🧽", "🍫"];
 
 interface Props {
   supplierId: string;
@@ -32,7 +31,7 @@ export function ProductEditSheet({ supplierId, category, categories, product, on
   );
 }
 
-function ProductForm({ supplierId, category, categories, product, onClose }: Omit<Props, "product"> & { product: Product | null }) {
+function ProductForm({ supplierId, categories, product, onClose }: Omit<Props, "product"> & { product: Product | null }) {
   const save = useSaveProduct();
   const remove = useDeleteProduct();
   const [name, setName] = useState(product?.name ?? "");
@@ -46,7 +45,8 @@ function ProductForm({ supplierId, category, categories, product, onClose }: Omi
   const [notes, setNotes] = useState(product?.notes ?? "");
   const [priceIncludesVat, setPriceIncludesVat] = useState(product?.priceIncludesVat ?? false);
   const [imageUrl, setImageUrl] = useState(product?.imageUrl ?? "");
-  const [emoji, setEmoji] = useState(product?.emoji ?? "");
+  const [candidates, setCandidates] = useState<string[]>(product?.imageCandidates ?? []);
+  const search = useSearchPhotos();
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const submit = () => {
@@ -63,7 +63,6 @@ function ProductForm({ supplierId, category, categories, product, onClose }: Omi
       notes,
       priceIncludesVat,
       imageUrl,
-      emoji,
     };
     const parsed = productCreateSchema.safeParse(input);
     if (!parsed.success) {
@@ -99,37 +98,35 @@ function ProductForm({ supplierId, category, categories, product, onClose }: Omi
       <div className="space-y-4">
         <div className="grid grid-cols-[112px_1fr] gap-4">
           <div className="space-y-2">
-            {imageUrl ? (
-              <ImageUpload label="תמונה" value={imageUrl} onChange={setImageUrl} />
-            ) : (
-              <>
-                <div className="aspect-square overflow-hidden rounded-2xl">
-                  <ProductImage product={{ imageUrl: "", emoji }} category={category} />
-                </div>
-                <ImageUpload label="העלאת תמונה" value="" onChange={setImageUrl} className="[&>button]:aspect-auto [&>button]:h-10 [&_svg]:hidden" />
-              </>
-            )}
+            <ImageUpload label="העלאת תמונה" value={imageUrl} onChange={setImageUrl} />
           </div>
           <div className="space-y-4">
             <Field label="שם המוצר" error={errors.name}>
               {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} invalid={!!errors.name} autoFocus={!product} />}
             </Field>
-            <Field label="מחיר ליחידה" error={errors.price}>
+            <Field label="מחיר ליחידה" error={errors.price} hint="כמו במחירון של הספק">
               {(id) => <MoneyInput id={id} value={price} onValueChange={setPrice} invalid={!!errors.price} />}
             </Field>
           </div>
         </div>
 
-        {!imageUrl && (
-          <div>
-            <span className="mb-2 block text-sm font-medium text-ink/80">אייקון (כשאין תמונה)</span>
-            <div className="no-scrollbar flex gap-1 overflow-x-auto pb-1">
-              {EMOJIS.map((e) => (
-                <button key={e} type="button" onClick={() => setEmoji(e === emoji ? "" : e)} className={cn("grid size-10 shrink-0 place-items-center rounded-xl text-xl transition", e === emoji ? "bg-brand-100 ring-2 ring-brand-500" : "hover:bg-surface")}>
-                  {e}
-                </button>
-              ))}
+        {product && (
+          <div className="rounded-2xl bg-surface p-3">
+            <div className="flex items-center gap-2">
+              <span className="flex-1 text-sm font-medium text-ink/80">תמונה מהאינטרנט</span>
+              <Button size="sm" variant="outline" className="bg-white" loading={search.isPending} onClick={() => search.mutate(product.id, { onSuccess: (r) => { setCandidates(r.candidates); if (!r.candidates.length) toast("לא מצאנו תמונה מתאימה. אפשר להעלות תמונה."); }, onError: (e) => toast.error(errorMessage(e)) })}>
+                <SearchIcon className="size-4" /> {candidates.length ? "חיפוש שוב" : "חיפוש תמונה"}
+              </Button>
             </div>
+            {candidates.length > 0 && (
+              <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {candidates.map((url) => (
+                  <button key={url} type="button" onClick={() => setImageUrl(url)} aria-label="בחירת התמונה" className={cn("aspect-square overflow-hidden rounded-xl bg-white ring-2 transition", imageUrl === url ? "ring-brand-500" : "ring-transparent hover:ring-gray-300")}>
+                    <img src={url} alt="" className="size-full object-contain p-1" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

@@ -2,8 +2,6 @@ import type {
   Account,
   AccountUpdateInput,
   CatalogResponse,
-  ImportInput,
-  ImportResult,
   LoginInput,
   MeResponse,
   Order,
@@ -26,6 +24,9 @@ export const queryKeys = {
   orders: ["orders"] as const,
   order: (id: string) => ["order", id] as const,
   stats: ["stats"] as const,
+  system: ["system"] as const,
+  trend: (months: number) => ["trend", months] as const,
+  invoices: (month: string) => ["invoices", month] as const,
 };
 
 // ── Session ───────────────────────────────────────────────────────────
@@ -91,6 +92,8 @@ export function useCatalog() {
   return useQuery({
     queryKey: queryKeys.catalog,
     queryFn: () => api<CatalogResponse>("/catalog"),
+    // While web photo searches run, refresh to show the new photos.
+    refetchInterval: (query) => (query.state.data?.products.some((p) => p.imageStatus === "searching") ? 6_000 : false),
   });
 }
 
@@ -153,13 +156,6 @@ export function useDeleteProduct() {
   });
 }
 
-export function useImport() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: ImportInput) => api<ImportResult>("/import", { body: input }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.catalog }),
-  });
-}
 
 // ── Orders ────────────────────────────────────────────────────────────
 
@@ -207,3 +203,4 @@ export function useUpdateSupplierOrderStatus() {
     },
   });
 }
+

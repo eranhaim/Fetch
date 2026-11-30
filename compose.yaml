@@ -9,13 +9,26 @@ services:
     env_file: .env
     environment:
       MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/fetch}
+      WHATSAPP_SERVICE_URL: http://whatsapp:8000
     ports:
       - "127.0.0.1:${APP_PORT:-8097}:4000"
     volumes:
       - uploads:/data/uploads
+      - private:/data/private
     depends_on:
       mongo:
         condition: service_started
+
+  # The Fetch WhatsApp bot: one number, linked by QR code in /admin/whatsapp. Internal network only.
+  whatsapp:
+    build: ./apps/whatsapp
+    restart: unless-stopped
+    environment:
+      FETCH_SECRET: ${WHATSAPP_SECRET:?WHATSAPP_SECRET is required}
+      API_EVENTS_URL: http://app:4000/api/internal/whatsapp/events
+      DB_PATH: /data/fetch-bot.db
+    volumes:
+      - whatsapp-data:/data
 
   # Local database until a MongoDB Atlas URI is set in .env (then this service is unused).
   mongo:
@@ -27,4 +40,6 @@ services:
 
 volumes:
   uploads:
+  private:
+  whatsapp-data:
   mongo-data:

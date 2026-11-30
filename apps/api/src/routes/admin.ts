@@ -16,6 +16,7 @@ import { burnPasswordCheck, hashPassword, startSession, verifyPassword } from ".
 import { HttpError, notFound } from "../lib/errors.ts";
 import { toClient } from "../lib/serialize.ts";
 import { saveImage } from "../lib/storage.ts";
+import { enqueuePhotoSearch } from "../lib/photos.ts";
 import { Account } from "../models/account.ts";
 import { Admin, AuditLog } from "../models/admin.ts";
 import { Order } from "../models/order.ts";
@@ -190,9 +191,18 @@ export async function adminRoutes(app: FastifyInstance) {
       const { id } = idParams.parse(request.params);
       const owner = await User.findOne({ accountId: id, role: "owner" }).lean();
       if (!owner) throw notFound("בעל העסק");
-      await startSession(request, reply, owner);
+      await startSession(request, reply, owner, { impersonatedBy: admin(request).name });
       await audit(request, "business.impersonate", { type: "account", id });
       return { ok: true };
+    });
+
+    /** Web photo search for all products of a business that have no photo. */
+    secured.post("/api/admin/businesses/:id/find-photos", async (request) => {
+      const { id } = idParams.parse(request.params);
+      const missing = await Product.find({ accountId: id, imageUrl: "" }).select({ _id: 1 }).lean();
+      const queued = await enqueuePhotoSearch(missing.map((p) => p._id.toString()));
+      await audit(request, "business.find_photos", { type: "account", id, details: String(queued) });
+      return { queued };
     });
 
     secured.post("/api/admin/uploads", async (request) => {

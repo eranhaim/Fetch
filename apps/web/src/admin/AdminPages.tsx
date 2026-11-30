@@ -8,7 +8,8 @@ import { Button, LinkButton } from "../components/ui/Button.tsx";
 import { Badge, EmptyState, Skeleton, StatusBadge } from "../components/ui/Feedback.tsx";
 import { Field, Input, Select } from "../components/ui/Form.tsx";
 import { SupplierLogo } from "../components/Visuals.tsx";
-import { errorMessage, fieldErrors } from "../lib/api.ts";
+import { api, errorMessage, fieldErrors } from "../lib/api.ts";
+import { useMutation } from "@tanstack/react-query";
 import { normalizeText } from "../lib/catalog.ts";
 import { cn } from "../lib/cn.ts";
 import {
@@ -223,6 +224,7 @@ export function BusinessDetailPage() {
   const setPassword = useSetBusinessPassword();
   const [password, setPasswordValue] = useState("");
   const [entering, setEntering] = useState(false);
+  const findPhotos = useMutation({ mutationFn: (businessId: string) => api<{ queued: number }>(`/admin/businesses/${businessId}/find-photos`, { method: "POST" }) });
 
   if (isPending) return <Skeleton className="h-96 rounded-3xl" />;
   if (error || !data) return <EmptyState emoji="🔍" title="העסק לא נמצא" text={error?.message} />;
@@ -243,9 +245,14 @@ export function BusinessDetailPage() {
       <Title
         back="/admin"
         actions={
-          <Button onClick={() => void enter()} loading={entering}>
-            <StoreIcon className="size-4" /> כניסה לחשבון העסק
-          </Button>
+          <>
+            <Button variant="outline" loading={findPhotos.isPending} onClick={() => findPhotos.mutate(id, { onSuccess: (r) => toast.success(r.queued ? `מחפשים תמונות ל-${r.queued} מוצרים` : "לכל המוצרים יש תמונה"), onError: (e) => toast.error(errorMessage(e)) })}>
+              <ImagePlusIcon className="size-4" /> חיפוש תמונות
+            </Button>
+            <Button onClick={() => void enter()} loading={entering}>
+              <StoreIcon className="size-4" /> כניסה לחשבון העסק
+            </Button>
+          </>
         }
       >
         <span className="flex items-center gap-3">
@@ -442,6 +449,7 @@ const ACTION_LABELS: Record<string, string> = {
   "business.active": "הפעלת עסק",
   "business.set_password": "קביעת סיסמה",
   "business.impersonate": "כניסה לחשבון עסק",
+  "business.find_photos": "חיפוש תמונות",
   "admin.create": "הוספת מנהל",
   "admin.delete": "מחיקת מנהל",
 };

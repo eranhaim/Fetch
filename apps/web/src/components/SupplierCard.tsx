@@ -8,7 +8,7 @@ export function Dot() {
   return <span className="text-gray-300">•</span>;
 }
 
-export function SupplierCard({ supplier, cartCount = 0, index = 0 }: { supplier: Supplier; cartCount?: number; index?: number }) {
+export function SupplierCard({ supplier, cartCount = 0, index = 0, photos }: { supplier: Supplier; cartCount?: number; index?: number; photos?: string[] }) {
   const meta = supplierCategoryMeta(supplier.category);
   const next = nextDeliveryDate(supplier.deliveryDays, supplier.orderCutoffTime);
   return (
@@ -16,7 +16,7 @@ export function SupplierCard({ supplier, cartCount = 0, index = 0 }: { supplier:
       <Link to={`/suppliers/${supplier.id}`} className="group block rounded-[22px] outline-offset-4">
         <div className="relative aspect-[16/9] overflow-hidden rounded-[22px] bg-surface shadow-card">
           <div className="size-full transition duration-500 ease-out group-hover:scale-[1.04]">
-            <SupplierCover supplier={supplier} />
+            <SupplierCover supplier={supplier} photos={photos} />
           </div>
           {next && (
             <span className="absolute bottom-3 start-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-[13px] font-semibold shadow-sm backdrop-blur">

@@ -52,7 +52,7 @@ export async function authRoutes(app: FastifyInstance) {
       lastLoginAt: new Date(),
     });
     await startSession(request, reply, user);
-    return reply.status(201).send({ user: publicUser(user), account: toClient(account.toObject()) });
+    return reply.status(201).send({ user: publicUser(user), account: toClient(account.toObject()), managedBy: null });
   });
 
   app.post("/api/auth/login", { config: authRateLimit }, async (request, reply) => {
@@ -73,7 +73,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
     await startSession(request, reply, user);
-    return { user: publicUser(user), account: toClient(account) };
+    return { user: publicUser(user), account: toClient(account), managedBy: null };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -88,6 +88,6 @@ export async function authRoutes(app: FastifyInstance) {
       Account.findById(ctx.accountId).lean(),
     ]);
     if (!user || !account) throw new HttpError(401, "נדרשת התחברות");
-    return { user: publicUser(user), account: toClient(account) };
+    return { user: publicUser(user), account: toClient(account), managedBy: ctx.managedBy };
   });
 }

@@ -3,7 +3,8 @@ import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { BackIcon, ClockIcon, EditIcon, PaymentIcon, PhoneIcon, SearchIcon, TruckIcon, BasketIcon, CloseIcon } from "../components/icons.tsx";
-import { ProductCard } from "../components/ProductCard.tsx";
+import { ProductList, ProductRow } from "../components/ProductCard.tsx";
+import { useIsTeam } from "../lib/queries-extra.ts";
 import { ProductSheet } from "../components/ProductSheet.tsx";
 import { EmptyState, Skeleton } from "../components/ui/Feedback.tsx";
 import { Page, container } from "../components/ui/Page.tsx";
@@ -18,6 +19,7 @@ export function SupplierPage() {
   const navigate = useNavigate();
   const { data: catalog, isPending } = useCatalog();
   const cart = useCartSummary();
+  const isTeam = useIsTeam();
   const [query, setQuery] = useState("");
   const [openProduct, setOpenProduct] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
@@ -76,13 +78,13 @@ export function SupplierPage() {
       <div className="md:mx-auto md:max-w-6xl md:px-6 md:pt-6">
         <div className="relative h-52 overflow-hidden md:h-80 md:rounded-[28px]">
           <motion.div className="size-full" initial={{ scale: 1.08 }} animate={{ scale: 1 }} transition={{ duration: 0.7, ease: "easeOut" }}>
-            <SupplierCover supplier={supplier} />
+            <SupplierCover supplier={supplier} photos={products.filter((p) => p.imageUrl).sort((a, b) => b.orderCount - a.orderCount).map((p) => p.imageUrl)} />
           </motion.div>
           <div className="absolute inset-x-0 top-0 flex justify-between p-4">
             <button type="button" onClick={() => navigate(-1)} aria-label="חזרה" className="grid size-11 place-items-center rounded-full bg-white/95 shadow-md backdrop-blur transition hover:bg-white active:scale-90">
               <BackIcon className="size-5" />
             </button>
-            <Link to={`/manage/suppliers/${supplier.id}`} aria-label="עריכת הספק" className="grid size-11 place-items-center rounded-full bg-white/95 shadow-md backdrop-blur transition hover:bg-white active:scale-90">
+            <Link to={`/manage/suppliers/${supplier.id}`} aria-label={isTeam ? "עריכת הספק" : "מחירון הספק"} className="grid size-11 place-items-center rounded-full bg-white/95 shadow-md backdrop-blur transition hover:bg-white active:scale-90">
               <EditIcon className="size-[18px]" />
             </Link>
           </div>
@@ -171,7 +173,7 @@ export function SupplierPage() {
         </div>
       </div>
 
-      <div className={cn(container, "space-y-10 pt-7")}>
+      <div className={cn(container, "space-y-8 pt-6")}>
         {groups.map((g) => (
           <section
             key={g.category}
@@ -181,20 +183,20 @@ export function SupplierPage() {
               else sectionRefs.current.delete(g.category);
             }}
           >
-            <h2 className="mb-4 text-[22px] font-bold">{g.category}</h2>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-4 xl:grid-cols-5">
+            <h2 className="mb-3 text-xl font-bold">{g.category}</h2>
+            <ProductList>
               {g.products.map((product) => (
-                <ProductCard key={`${g.category}-${product.id}`} product={product} supplier={supplier} onOpen={() => setOpenProduct(product.id)} />
+                <ProductRow key={`${g.category}-${product.id}`} product={product} supplier={supplier} onOpen={() => setOpenProduct(product.id)} />
               ))}
-            </div>
+            </ProductList>
           </section>
         ))}
         {groups.length === 0 && (
           <EmptyState
             emoji={query ? "🔍" : "📭"}
             title={query ? "לא מצאנו מוצרים" : "עוד אין מוצרים אצל הספק"}
-            text={query ? "נסו מילה אחרת." : "הוסיפו מוצרים בעמוד הספק או מקובץ אקסל."}
-            action={!query && <Link to={`/manage/suppliers/${supplier.id}`} className="font-semibold text-brand-600">הוספת מוצרים</Link>}
+            text={query ? "נסו מילה אחרת." : "העלו מחירון, או הוסיפו מוצרים בניהול המחירון."}
+            action={!query && <Link to={`/manage/suppliers/${supplier.id}`} className="font-semibold text-brand-600">לניהול המחירון</Link>}
           />
         )}
       </div>

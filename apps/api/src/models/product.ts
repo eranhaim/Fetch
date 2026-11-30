@@ -19,6 +19,10 @@ const productSchema = new Schema(
     sku: { type: String, default: "" },
     notes: { type: String, default: "" },
     imageUrl: { type: String, default: "" },
+    /** none | searching | found | failed (web photo search). */
+    imageStatus: { type: String, default: "none" },
+    /** Other photos found on the web, for "choose another photo". */
+    imageCandidates: { type: [String], default: [] },
     emoji: { type: String, default: "" },
     favorite: { type: Boolean, default: false },
     hidden: { type: Boolean, default: false },

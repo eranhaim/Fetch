@@ -50,6 +50,11 @@ export interface PricedLine {
   priceIncludesVat: boolean;
 }
 
+/** The unit price including VAT (what the owner sees). */
+export function grossPrice(price: number, priceIncludesVat: boolean, vatRate: number): number {
+  return priceIncludesVat ? price : Math.round(price * (1 + vatRate));
+}
+
 /** The line total as the supplier quotes it (before or after VAT, like the unit price). */
 export function lineTotal(line: PricedLine): number {
   return Math.round(line.unitPrice * line.quantity);

@@ -1,7 +1,8 @@
 import { motion } from "motion/react";
 import { useState, type FormEvent } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
-import { LogoMark, LogoutIcon, OrdersIcon, StoreIcon, UserIcon, WarningIcon } from "../components/icons.tsx";
+import { LogoMark, LogoutIcon, OrdersIcon, StoreIcon, UserIcon, WarningIcon, WhatsAppIcon } from "../components/icons.tsx";
+import { AdminWhatsAppPage } from "./AdminWhatsApp.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { FullScreenLoader } from "../components/ui/Feedback.tsx";
 import { Field, Input } from "../components/ui/Form.tsx";
@@ -26,6 +27,7 @@ export function AdminApp() {
           <Route path="businesses/:id" element={<BusinessDetailPage />} />
           <Route path="admins" element={<AdminsPage />} />
           <Route path="audit" element={<AuditPage />} />
+          <Route path="whatsapp" element={<AdminWhatsAppPage />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </main>
@@ -36,6 +38,7 @@ export function AdminApp() {
 const NAV = [
   { to: "/admin", label: "עסקים", icon: StoreIcon, end: true },
   { to: "/admin/admins", label: "מנהלים", icon: UserIcon, end: false },
+  { to: "/admin/whatsapp", label: "בוט וואטסאפ", icon: WhatsAppIcon, end: false },
   { to: "/admin/audit", label: "יומן פעולות", icon: OrdersIcon, end: false },
 ];
 

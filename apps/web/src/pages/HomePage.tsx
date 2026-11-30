@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { MapPinIcon, PlusIcon, ReorderIcon, SearchIcon, SpreadsheetIcon, TrendDownIcon, TrendUpIcon, WalletIcon } from "../components/icons.tsx";
+import { MapPinIcon, PlusIcon, ReorderIcon, SearchIcon, SpreadsheetIcon, StoreIcon, TrendDownIcon, TrendUpIcon, WalletIcon } from "../components/icons.tsx";
 import { ProductCard } from "../components/ProductCard.tsx";
 import { ProductSheet } from "../components/ProductSheet.tsx";
 import { Scroller } from "../components/Scroller.tsx";
@@ -13,6 +13,7 @@ import { Skeleton } from "../components/ui/Feedback.tsx";
 import { Page, SectionTitle, container } from "../components/ui/Page.tsx";
 import { SupplierLogo } from "../components/Visuals.tsx";
 import { useCart, useCartSummary } from "../lib/cart.ts";
+import { useIsTeam } from "../lib/queries-extra.ts";
 import { greeting } from "../lib/catalog.ts";
 import { cn } from "../lib/cn.ts";
 import { useCatalog, useMe, useOrders, useStats } from "../lib/queries.ts";
@@ -36,6 +37,19 @@ export function HomePage() {
   const frequent = [...visibleProducts].filter((p) => p.orderCount > 0).sort((a, b) => b.orderCount - a.orderCount).slice(0, 14);
   const favorites = visibleProducts.filter((p) => p.favorite);
   const selected = catalog?.products.find((p) => p.id === openProduct);
+  const isTeam = useIsTeam();
+  // Real photos for the supplier covers and the category circles (no emojis).
+  const photosBySupplier = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const p of [...(catalog?.products ?? [])].sort((a, b) => b.orderCount - a.orderCount)) {
+      if (!p.imageUrl || p.hidden) continue;
+      const list = map.get(p.supplierId) ?? [];
+      if (list.length < 3) list.push(p.imageUrl);
+      map.set(p.supplierId, list);
+    }
+    return map;
+  }, [catalog]);
+  const photoForCategory = (id: string) => suppliers.filter((s) => s.category === id).map((s) => photosBySupplier.get(s.id)?.[0]).find(Boolean);
 
   if (!me) return null;
 
@@ -72,9 +86,9 @@ export function HomePage() {
           {categories.length > 1 && (
             <div className={container}>
               <Scroller className="gap-2 pb-1 md:gap-3">
-                <CategoryCircle emoji="✨" label="הכל" active={category === null} onClick={() => setCategory(null)} />
+                <CategoryCircle label="הכל" active={category === null} onClick={() => setCategory(null)} />
                 {categories.map((c) => (
-                  <CategoryCircle key={c.id} emoji={c.emoji} label={c.label} color={c.colors[0]} active={category === c.id} onClick={() => setCategory(category === c.id ? null : c.id)} />
+                  <CategoryCircle key={c.id} photo={photoForCategory(c.id)} label={c.label} color={c.colors[0]} active={category === c.id} onClick={() => setCategory(category === c.id ? null : c.id)} />
                 ))}
               </Scroller>
             </div>
@@ -91,9 +105,9 @@ export function HomePage() {
             />
             <div className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
               {visibleSuppliers.map((supplier, i) => (
-                <SupplierCard key={supplier.id} supplier={supplier} index={i} cartCount={cartCountBySupplier.get(supplier.id)} />
+                <SupplierCard key={supplier.id} supplier={supplier} index={i} cartCount={cartCountBySupplier.get(supplier.id)} photos={photosBySupplier.get(supplier.id)} />
               ))}
-              {!category && <AddSupplierCard />}
+              {!category && isTeam && <AddSupplierCard />}
             </div>
           </section>
 
@@ -116,16 +130,16 @@ export function HomePage() {
   );
 }
 
-function CategoryCircle({ emoji, label, color = "#F2F2F4", active, onClick }: { emoji: string; label: string; color?: string; active: boolean; onClick: () => void }) {
+function CategoryCircle({ photo, label, color = "#F2F2F4", active, onClick }: { photo?: string; label: string; color?: string; active: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active} className="flex w-[76px] shrink-0 snap-start flex-col items-center gap-2 md:w-[88px]">
       <motion.span
         whileTap={{ scale: 0.9 }}
         whileHover={{ y: -3 }}
-        className={cn("grid size-16 place-items-center rounded-full text-[30px] transition md:size-[72px]", active && "ring-[3px] ring-brand-500 ring-offset-2")}
+        className={cn("grid size-16 place-items-center overflow-hidden rounded-full bg-white ring-1 ring-black/5 transition md:size-[72px]", active && "ring-[3px] ring-brand-500 ring-offset-2")}
         style={{ background: color }}
       >
-        {emoji}
+        {photo ? <img src={photo} alt="" className="size-full object-contain p-2" /> : <StoreIcon className="size-7 text-ink/45" />}
       </motion.span>
       <span className={cn("line-clamp-2 text-center text-[13px] leading-tight", active ? "font-semibold text-brand-700" : "text-ink/80")}>{label}</span>
     </button>
@@ -233,7 +247,7 @@ function MonthlySpend() {
   const diff = stats.lastMonth.total > 0 ? (stats.month.total - stats.lastMonth.total) / stats.lastMonth.total : null;
   return (
     <section>
-      <SectionTitle title="הוצאות החודש" />
+      <SectionTitle title="הוצאות החודש" action={<Link to="/insights" className="text-[15px] font-semibold text-brand-600 hover:underline">לגרף המלא</Link>} />
       <div className="rounded-3xl bg-gradient-to-br from-ink to-[#2b2f36] p-5 text-white md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -255,7 +269,7 @@ function MonthlySpend() {
             <div key={s.supplierId}>
               <div className="mb-1 flex justify-between text-sm">
                 <span className="text-white/85">
-                  {supplierCategoryMeta(s.category).emoji} {s.name}
+                  {s.name}
                 </span>
                 <span className="font-semibold tabular">{formatILS(s.total)}</span>
               </div>
@@ -277,6 +291,7 @@ function MonthlySpend() {
 }
 
 function Onboarding() {
+  const isTeam = useIsTeam();
   return (
     <div className={cn(container, "pt-8")}>
       <motion.div
@@ -284,18 +299,19 @@ function Onboarding() {
         animate={{ opacity: 1, y: 0 }}
         className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-brand-50 via-white to-amber-50 p-8 md:p-12"
       >
-        <div className="pointer-events-none absolute -end-6 -top-4 text-[120px] opacity-90 md:text-[160px]">📦</div>
-        <h2 className="max-w-lg text-3xl font-extrabold leading-tight md:text-4xl">בואו נוסיף את הספקים שלכם</h2>
+        <h2 className="max-w-lg text-3xl font-extrabold leading-tight md:text-4xl">החשבון שלכם בהקמה</h2>
         <p className="mt-3 max-w-lg text-lg text-muted">
-          הוסיפו ספק אחד ידנית, או העלו קובץ אקסל עם כל הספקים והמוצרים. אחר כך כל הזמנה לוקחת דקה.
+          צוות Fetch מוסיף עכשיו את הספקים שלכם. בינתיים, העלו את המחירון (Excel) – והמערכת תקרא אותו לבד.
         </p>
         <div className="mt-7 flex flex-wrap gap-3">
-          <LinkButton to="/manage/suppliers/new" size="lg">
-            <PlusIcon className="size-5" /> הוספת ספק
+          <LinkButton to="/manage/pricelist" size="lg">
+            <SpreadsheetIcon className="size-5" /> העלאת מחירון
           </LinkButton>
-          <LinkButton to="/manage/import" size="lg" variant="outline">
-            <SpreadsheetIcon className="size-5" /> ייבוא מאקסל
-          </LinkButton>
+          {isTeam && (
+            <LinkButton to="/manage/suppliers/new" size="lg" variant="outline">
+              <PlusIcon className="size-5" /> הוספת ספק
+            </LinkButton>
+          )}
         </div>
       </motion.div>
     </div>
