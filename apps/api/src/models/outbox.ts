@@ -10,7 +10,9 @@ const outboxSchema = new Schema(
     orderId: { type: Schema.Types.ObjectId, default: null },
     supplierId: { type: Schema.Types.ObjectId, default: null },
     /** order = the first order message; update / cancel = changes; reply = the bot's answer to a supplier. */
-    kind: { type: String, enum: ["order", "update", "cancel", "reply", "code"], required: true },
+    kind: { type: String, enum: ["order", "update", "cancel", "reply", "code", "reminder", "discrepancy"], required: true },
+    /** A poll under the message: approve = "מאשר / יש בעיה", ack = "קיבלתי / יש בעיה". */
+    poll: { type: String, enum: ["", "approve", "ack"], default: "" },
     to: { type: String, required: true },
     text: { type: String, required: true },
     status: { type: String, enum: ["pending", "sending", "sent", "failed"], default: "pending" },

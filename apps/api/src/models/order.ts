@@ -56,6 +56,11 @@ const supplierOrderSchema = new Schema(
     sendAttempts: { type: Number, default: 0 },
     /** WhatsApp message ids sent for this part (to match the supplier's quoted replies). */
     messageIds: { type: [String], default: [] },
+    /** Since when the bot waits for the supplier (approval or cancel receipt). */
+    waitingSince: { type: Date, default: null },
+    reminderSentAt: { type: Date, default: null },
+    /** The supplier did not answer after the reminder: the owner sees an alert. */
+    alertAt: { type: Date, default: null },
     lastError: { type: String, default: "" },
   },
   { _id: false },

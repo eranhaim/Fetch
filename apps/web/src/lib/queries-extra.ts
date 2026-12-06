@@ -107,7 +107,20 @@ export function useTrend(months: number) {
 // ── Invoices ──────────────────────────────────────────────────────────
 
 export function useInvoices(month: string) {
-  return useQuery({ queryKey: ["invoices", month], queryFn: () => api<{ invoices: Invoice[] }>(`/invoices?month=${month}`).then((r) => r.invoices) });
+  return useQuery({
+    queryKey: ["invoices", month],
+    queryFn: () => api<{ invoices: Invoice[] }>(`/invoices?month=${month}`).then((r) => r.invoices),
+    // While Claude checks invoices against orders, refresh to show the result.
+    refetchInterval: (query) => (query.state.data?.some((i) => i.check?.status === "pending") ? 5_000 : false),
+  });
+}
+
+export function useRecheckInvoice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<{ invoice: Invoice }>(`/invoices/${id}/check`, { method: "POST" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["invoices"] }),
+  });
 }
 
 export function uploadInvoice(file: File, fields: { month: string; supplierId: string }): Promise<{ invoice: Invoice }> {

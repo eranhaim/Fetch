@@ -11,7 +11,7 @@ import { Sheet } from "../components/ui/Sheet.tsx";
 import { ApiError, errorMessage } from "../lib/api.ts";
 import { cn } from "../lib/cn.ts";
 import { useCatalog, useMe } from "../lib/queries.ts";
-import { uploadInvoice, useDeleteInvoice, useInvoices, useUpdateInvoice } from "../lib/queries-extra.ts";
+import { uploadInvoice, useDeleteInvoice, useInvoices, useRecheckInvoice, useUpdateInvoice } from "../lib/queries-extra.ts";
 import { useQueryClient } from "@tanstack/react-query";
 
 const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
@@ -180,6 +180,7 @@ export function InvoicesPage() {
                 )}
               </div>
               <div className="px-3 py-2">
+                <CheckBadge invoice={invoice} />
                 <div className="truncate text-sm font-semibold">{supplierName(invoice.supplierId)}</div>
                 <div className="text-xs text-muted">{new Date(invoice.createdAt).toLocaleDateString("he-IL")}</div>
               </div>
@@ -196,6 +197,7 @@ export function InvoicesPage() {
 function InvoiceSheet({ invoice, onClose, suppliers }: { invoice: Invoice | null; onClose: () => void; suppliers: { id: string; name: string }[] }) {
   const update = useUpdateInvoice();
   const remove = useDeleteInvoice();
+  const recheck = useRecheckInvoice();
   const last = useRef<Invoice | null>(null);
   if (invoice) last.current = invoice;
   const shown = invoice ?? last.current;
@@ -212,11 +214,12 @@ function InvoiceSheet({ invoice, onClose, suppliers }: { invoice: Invoice | null
               <img src={`/api/invoices/${shown.id}/file`} alt="חשבונית" className="max-h-[60vh] w-full rounded-2xl bg-surface object-contain" />
             </a>
           )}
+          <CheckDetails invoice={shown} />
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium text-ink/80">ספק</span>
             <Select
               value={shown.supplierId ?? ""}
-              onChange={(e) => update.mutate({ id: shown.id, input: { supplierId: e.target.value } }, { onSuccess: () => toast.success("נשמר"), onError: (err) => toast.error(errorMessage(err)) })}
+              onChange={(e) => update.mutate({ id: shown.id, input: { supplierId: e.target.value } }, { onSuccess: () => { toast.success("נשמר"); recheck.mutate(shown.id); }, onError: (err) => toast.error(errorMessage(err)) })}
             >
               <option value="">ללא ספק</option>
               {suppliers.map((s) => (
@@ -246,5 +249,55 @@ function InvoiceSheet({ invoice, onClose, suppliers }: { invoice: Invoice | null
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** The invoice-vs-order check (Claude reads the invoice): a small badge on the card. */
+function CheckBadge({ invoice }: { invoice: Invoice }) {
+  const check = invoice.check;
+  if (!check) return null;
+  const view: Record<string, [string, string]> = {
+    pending: ["בודקים מול ההזמנה…", "bg-gray-100 text-gray-600"],
+    ok: [`✓ תואם להזמנה #${check.orderNumber ?? ""}`, "bg-brand-50 text-brand-700"],
+    mismatch: ["⚠️ יש פער מול ההזמנה", "bg-red-50 text-red-700"],
+    no_order: ["לא נמצאה הזמנה", "bg-amber-50 text-amber-800"],
+    failed: ["הבדיקה נכשלה", "bg-amber-50 text-amber-800"],
+  };
+  const item = view[check.status];
+  if (!item) return null;
+  return <span className={cn("mb-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold", item[1])}>{item[0]}</span>;
+}
+
+function CheckDetails({ invoice }: { invoice: Invoice }) {
+  const check = invoice.check;
+  const recheck = useRecheckInvoice();
+  if (!check || check.status === "skipped") return null;
+  const mismatch = check.status === "mismatch";
+  return (
+    <div className={cn("rounded-2xl p-4 text-sm", mismatch ? "bg-red-50 text-red-900" : check.status === "ok" ? "bg-brand-50 text-brand-900" : "bg-surface text-ink/80")}>
+      <div className="flex items-center gap-2 font-semibold">
+        <span className="flex-1">
+          {check.status === "pending" ? "בודקים את החשבונית מול ההזמנה…" : check.orderNumber ? `בדיקה מול הזמנה #${check.orderNumber}` : "בדיקה מול ההזמנות"}
+        </span>
+        {check.status !== "pending" && (
+          <button type="button" onClick={() => recheck.mutate(invoice.id)} className="text-xs underline">
+            בדיקה שוב
+          </button>
+        )}
+      </div>
+      {check.summary && <p className="mt-1">{check.summary}</p>}
+      {mismatch && (
+        <>
+          <ul className="mt-2 list-inside list-disc space-y-0.5">
+            {check.discrepancies?.map((d, i) => (
+              <li key={i}>
+                <b>{d.product}</b>: {d.issue}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs opacity-80">הבוט שלח לספק הודעה עם הפערים.</p>
+        </>
+      )}
+    </div>
   );
 }

@@ -178,3 +178,57 @@ Answer ONLY with JSON: {"images": [direct image URLs you saw, best first], "page
     return { images: [], pages: [] };
   }
 }
+
+// ── Invoice vs order check ────────────────────────────────────────────
+
+const InvoiceCheckResult = z.object({
+  order_number: z.number().int().nullable().describe("The order this invoice belongs to, or null if none matches"),
+  matches: z.boolean().describe("true if what was invoiced is what was ordered (same products, quantities and prices)"),
+  discrepancies: z
+    .array(z.object({ product: z.string(), issue: z.string().describe("Short Hebrew description, e.g. 'הוזמנו 3, חויבו 4' or 'מחיר 72 ₪ במקום 75 ₪'") }))
+    .describe("Differences between the order and the invoice"),
+  summary: z.string().describe("One short Hebrew sentence for the business owner"),
+});
+export type InvoiceCheckResult = z.infer<typeof InvoiceCheckResult>;
+
+/**
+ * Reads a supplier invoice (photo or PDF) and compares it with recent orders from that supplier.
+ * Prices in the orders are unit prices in shekels as agreed; small rounding differences (under 1 ₪) are not a discrepancy.
+ */
+export async function checkInvoiceAgainstOrders(
+  file: { data: string; mime: string },
+  orders: { orderNumber: number; date: string; items: { name: string; quantity: number; unitPrice: number; priceIncludesVat: boolean }[] }[],
+): Promise<InvoiceCheckResult> {
+  const document: Anthropic.Beta.BetaContentBlockParam =
+    file.mime === "application/pdf"
+      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: file.data } }
+      : { type: "image", source: { type: "base64", media_type: "image/jpeg", data: file.data } };
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 8000,
+    betas: [FALLBACK_BETA],
+    fallbacks: "default",
+    output_config: { effort: "medium", format: betaZodOutputFormat(InvoiceCheckResult) },
+    messages: [
+      {
+        role: "user",
+        content: [
+          document,
+          {
+            type: "text",
+            text: `This is a supplier invoice / delivery note of an Israeli small business.
+Recent orders from this supplier (unit prices in ₪):
+${JSON.stringify(orders)}
+
+1. Find the order this invoice belongs to (by date, order number or products).
+2. Compare product by product: missing products, extra products, different quantities, different unit prices.
+   Note pack sizes (an invoice may count units where the order counts cases). Ignore differences under 1 ₪.
+3. Answer in Hebrew.`,
+          },
+        ],
+      },
+    ],
+  });
+  if (!response.parsed_output) throw new Error("invoice check: no result");
+  return response.parsed_output;
+}

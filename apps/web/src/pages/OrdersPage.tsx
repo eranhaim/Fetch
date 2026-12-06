@@ -43,6 +43,7 @@ export function OrdersPage() {
     <Page>
       <PageHeader title="ההזמנות שלי" subtitle={orders ? `${orders.length} הזמנות` : undefined} />
       <div className={cn(container, "pt-2")}>
+        <NoAnswerAlerts orders={orders ?? []} />
         <div className="flex flex-wrap items-center gap-2">
           {FILTERS.map((f) => (
             <Chip key={f.id} selected={filter === f.id} onClick={() => setFilter(f.id)}>
@@ -122,5 +123,27 @@ function SupplierPartRow({ order, supplierId, index }: { order: Order; supplierI
         <ForwardIcon className="hidden size-5 text-muted sm:block" />
       </Link>
     </motion.div>
+  );
+}
+
+/** Suppliers who did not answer after the bot's reminder (partners' request: alert the owner). */
+function NoAnswerAlerts({ orders }: { orders: Order[] }) {
+  const alerts = orders.flatMap((o) =>
+    o.supplierOrders.filter((s) => s.alertAt && (s.status === "awaiting_confirmation" || s.status === "cancel_pending")).map((s) => ({ order: o, part: s })),
+  );
+  if (alerts.length === 0) return null;
+  return (
+    <div className="mb-4 space-y-2">
+      {alerts.map(({ order, part }) => (
+        <Link key={`${order.id}-${part.supplierId}`} to={`/orders/${order.id}`} className="flex items-center gap-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 transition hover:bg-red-100">
+          <span className="size-2 shrink-0 rounded-full bg-red-500" />
+          <span className="flex-1">
+            <b>{part.supplierName}</b> לא ענה על הזמנה #{order.number}
+            {part.status === "cancel_pending" ? " (ביטול)" : ""}. כדאי להתקשר.
+          </span>
+          <ForwardIcon className="size-4" />
+        </Link>
+      ))}
+    </div>
   );
 }

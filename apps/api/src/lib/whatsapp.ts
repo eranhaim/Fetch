@@ -1,4 +1,4 @@
-import { isApprovalText, normalizePhone, type SupplierOrderStatus } from "@fetch/shared";
+import { buildReminderMessage, isApprovalText, normalizePhone, type SupplierOrderStatus } from "@fetch/shared";
 import type { FastifyBaseLogger } from "fastify";
 import { Types } from "mongoose";
 import { config } from "../config.ts";
@@ -53,9 +53,16 @@ export async function botLogout(): Promise<void> {
   cachedStatus = null;
 }
 
-async function sendText(to: string, text: string): Promise<string> {
-  const { id } = await call<{ id: string }>("/send", { method: "POST", body: JSON.stringify({ to, text }) });
-  return id;
+const POLLS = {
+  approve: { name: "אישור ההזמנה", options: ["✅ מאשר", "⚠️ יש בעיה"] },
+  ack: { name: "אישור קבלת הביטול", options: ["✅ קיבלתי", "⚠️ יש בעיה"] },
+} as const;
+
+/** Sends a text, and a poll under it when asked (the "button" of a regular WhatsApp number). Returns all message ids. */
+async function sendText(to: string, text: string, poll: "" | "approve" | "ack" = ""): Promise<string[]> {
+  const body = { to, text, ...(poll ? { poll: POLLS[poll] } : {}) };
+  const result = await call<{ id: string; pollId?: string }>("/send", { method: "POST", body: JSON.stringify(body) });
+  return [result.id, ...(result.pollId ? [result.pollId] : [])];
 }
 
 // ── Outbox worker ─────────────────────────────────────────────────────
@@ -89,13 +96,19 @@ async function tick(): Promise<void> {
       ).lean();
       if (!job) break;
       try {
-        const messageId = await sendText(job.to, job.text);
-        await Outbox.updateOne({ _id: job._id }, { $set: { status: "sent", messageId }, $inc: { attempts: 1 } });
+        const ids = await sendText(job.to, job.text, (job.poll ?? "") as "" | "approve" | "ack");
+        await Outbox.updateOne({ _id: job._id }, { $set: { status: "sent", messageId: ids[0] }, $inc: { attempts: 1 } });
         if (job.orderId && job.supplierId) {
+          const now = new Date();
+          // A new question to the supplier: the wait (reminder, then owner alert) starts again.
+          const waiting = { "supplierOrders.$.waitingSince": now, "supplierOrders.$.reminderSentAt": null, "supplierOrders.$.alertAt": null };
+          const pushIds = { "supplierOrders.$.messageIds": { $each: ids } };
           if (job.kind === "order") {
-            await setSupplierStatus(job.orderId, job.supplierId, "awaiting_confirmation", { "supplierOrders.$.sentAt": new Date(), "supplierOrders.$.lastError": "" }, { "supplierOrders.$.messageIds": messageId });
-          } else if (job.kind === "update") {
-            await Order.updateOne({ _id: job.orderId, "supplierOrders.supplierId": job.supplierId }, { $push: { "supplierOrders.$.messageIds": messageId } });
+            await setSupplierStatus(job.orderId, job.supplierId, "awaiting_confirmation", { "supplierOrders.$.sentAt": now, "supplierOrders.$.lastError": "", ...waiting }, pushIds);
+          } else if (job.kind === "update" || job.kind === "cancel") {
+            await Order.updateOne({ _id: job.orderId, "supplierOrders.supplierId": job.supplierId }, { $set: waiting, $push: pushIds });
+          } else if (job.kind === "reminder") {
+            await Order.updateOne({ _id: job.orderId, "supplierOrders.supplierId": job.supplierId }, { $push: pushIds });
           }
         }
         // Space out messages like a person would.
@@ -119,12 +132,57 @@ async function tick(): Promise<void> {
   }
 }
 
+// ── No answer: one reminder, then an alert for the owner ──────────────
+
+const REMINDER_AFTER_MS = 60 * 60 * 1000;
+const ALERT_AFTER_MS = 60 * 60 * 1000;
+const WAITING: SupplierOrderStatus[] = ["awaiting_confirmation", "cancel_pending"];
+
+async function remindAndAlert(): Promise<void> {
+  const now = Date.now();
+  const orders = await Order.find({
+    supplierOrders: { $elemMatch: { status: { $in: WAITING }, waitingSince: { $ne: null, $lte: new Date(now - REMINDER_AFTER_MS) }, alertAt: null } },
+  })
+    .select({ accountId: 1, number: 1, businessName: 1, supplierOrders: 1 })
+    .limit(50)
+    .lean();
+  for (const order of orders) {
+    for (const part of order.supplierOrders) {
+      if (!WAITING.includes(part.status as SupplierOrderStatus) || !part.waitingSince || part.alertAt) continue;
+      const filter = { _id: order._id, "supplierOrders.supplierId": part.supplierId };
+      if (!part.reminderSentAt) {
+        if (now - part.waitingSince.getTime() < REMINDER_AFTER_MS) continue;
+        const cancelling = part.status === "cancel_pending";
+        await Outbox.create({
+          accountId: order.accountId,
+          orderId: order._id,
+          supplierId: part.supplierId,
+          kind: "reminder",
+          poll: cancelling ? "ack" : "approve",
+          to: part.whatsappPhone,
+          text: buildReminderMessage({ businessName: order.businessName, orderNumber: order.number, cancelling }),
+        });
+        await Order.updateOne(filter, { $set: { "supplierOrders.$.reminderSentAt": new Date() } });
+      } else if (now - part.reminderSentAt.getTime() >= ALERT_AFTER_MS) {
+        await Order.updateOne(filter, {
+          $set: { "supplierOrders.$.alertAt": new Date() },
+          $push: { "supplierOrders.$.statusHistory": { status: part.status, at: new Date(), note: "הספק לא ענה גם אחרי תזכורת" } },
+        });
+      }
+    }
+  }
+}
+
 export function startOutboxWorker(logger: FastifyBaseLogger): () => void {
   log = logger;
+  const reminders = setInterval(() => void remindAndAlert().catch((e) => log?.error(e)), 60_000);
   // A job that was "sending" when the server stopped goes back to the queue.
   void Outbox.updateMany({ status: "sending" }, { $set: { status: "pending" } }).catch(() => undefined);
   const timer = setInterval(() => void tick().catch((e) => log?.error(e)), 4_000);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    clearInterval(reminders);
+  };
 }
 
 /** Sends a failed order part again (admin or owner). */
@@ -145,7 +203,7 @@ export async function retryOrderSends(orderId: Types.ObjectId, supplierId: Types
 
 // ── Incoming messages from suppliers ──────────────────────────────────
 
-const OPEN: SupplierOrderStatus[] = ["sent", "received", "awaiting_confirmation"];
+const OPEN: SupplierOrderStatus[] = ["sent", "received", "awaiting_confirmation", "cancel_pending"];
 
 /**
  * A supplier wrote to the bot. One number serves many businesses, so the reply is matched to an order by:
@@ -181,10 +239,16 @@ export async function handleIncoming(message: { from: string; text: string; quot
 
   const now = new Date();
   const note = message.text.slice(0, 500);
+  const cancelling = target.part.status === "cancel_pending";
   if (approval && OPEN.includes(target.part.status as SupplierOrderStatus)) {
+    // "מאשר" confirms an order; "קיבלתי" on a cancellation closes it as cancelled.
+    const status = cancelling ? "cancelled" : "confirmed";
     await Order.updateOne(
       { _id: target.order._id, "supplierOrders.supplierId": target.part.supplierId },
-      { $set: { "supplierOrders.$.status": "confirmed" }, $push: { "supplierOrders.$.statusHistory": { status: "confirmed", at: now, note: `הספק: ${note}` } } },
+      {
+        $set: { "supplierOrders.$.status": status, "supplierOrders.$.waitingSince": null, "supplierOrders.$.alertAt": null },
+        $push: { "supplierOrders.$.statusHistory": { status, at: now, note: `הספק: ${note}` } },
+      },
     );
     await Outbox.create({
       accountId: target.order.accountId,
@@ -192,7 +256,9 @@ export async function handleIncoming(message: { from: string; text: string; quot
       supplierId: target.part.supplierId,
       kind: "reply",
       to: from,
-      text: `✅ תודה! הזמנה ${target.order.number} של ${target.order.businessName} סומנה כמאושרת.`,
+      text: cancelling
+        ? `👍 תודה! הביטול של הזמנה ${target.order.number} (${target.order.businessName}) נרשם.`
+        : `✅ תודה! הזמנה ${target.order.number} של ${target.order.businessName} סומנה כמאושרת.`,
     });
   } else {
     // Any other text: the owner sees it on the order page.

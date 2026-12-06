@@ -98,6 +98,7 @@ export const SUPPLIER_ORDER_STATUSES = [
   { id: "awaiting_confirmation", label: "ממתינה לאישור הספק", tone: "info" },
   { id: "confirmed", label: "ההזמנה אושרה", tone: "success" },
   { id: "supplied", label: "ההזמנה סופקה", tone: "success" },
+  { id: "cancel_pending", label: "ממתינה לאישור ביטול", tone: "warning" },
   { id: "cancelled", label: "ההזמנה בוטלה", tone: "neutral" },
   { id: "failed", label: "תקלה בשליחה", tone: "danger" },
 ] as const satisfies readonly { id: string; label: string; tone: StatusTone }[];
@@ -111,4 +112,4 @@ export function supplierOrderStatusMeta(id: string) {
 }
 
 /** Statuses after which the owner can no longer send the order. */
-export const CLOSED_STATUSES: readonly SupplierOrderStatus[] = ["supplied", "cancelled"];
+export const CLOSED_STATUSES: readonly SupplierOrderStatus[] = ["supplied", "cancelled", "cancel_pending"];

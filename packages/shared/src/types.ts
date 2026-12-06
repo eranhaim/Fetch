@@ -175,6 +175,11 @@ export interface SupplierOrder {
   statusHistory: StatusEvent[];
   messageText: string;
   sentAt: string | null;
+  /** Since when the bot waits for the supplier's answer. */
+  waitingSince?: string | null;
+  reminderSentAt?: string | null;
+  /** Set when the supplier did not answer after the reminder: the owner is alerted. */
+  alertAt?: string | null;
 }
 
 export interface Order {
@@ -244,6 +249,15 @@ export interface PriceListResult {
   suppliersCreated: number;
 }
 
+export interface InvoiceCheck {
+  status: "pending" | "ok" | "mismatch" | "no_order" | "failed" | "skipped";
+  orderId?: string | null;
+  orderNumber?: number | null;
+  summary?: string;
+  discrepancies?: { product: string; issue: string }[];
+  checkedAt?: string | null;
+}
+
 export interface Invoice {
   id: string;
   supplierId: string | null;
@@ -251,6 +265,7 @@ export interface Invoice {
   note: string;
   mime: string;
   createdAt: string;
+  check?: InvoiceCheck;
 }
 
 export interface TrendPoint {

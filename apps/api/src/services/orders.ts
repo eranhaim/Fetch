@@ -132,7 +132,7 @@ export async function createOrder(ctx: AuthContext, input: ParsedOrderInput, now
 
     const outbox = supplierOrders
       .filter((so) => so.whatsappPhone)
-      .map((so) => ({ accountId: ctx.accountId, orderId: order._id, supplierId: so.supplierId, kind: "order", to: so.whatsappPhone, text: so.messageText }));
+      .map((so) => ({ accountId: ctx.accountId, orderId: order._id, supplierId: so.supplierId, kind: "order", poll: "approve", to: so.whatsappPhone, text: so.messageText }));
     if (outbox.length) await Outbox.insertMany(outbox);
     const noPhone = supplierOrders.filter((so) => !so.whatsappPhone);
     for (const so of noPhone) {
@@ -231,11 +231,13 @@ async function applyPartChange(
   const totals = cancelled
     ? { itemsNet: part.itemsNet, deliveryFee: part.deliveryFee, net: part.net, vat: part.vat, total: part.total }
     : computeTotals(items, order.vatRate, part.deliveryFee);
-  const parts = order.supplierOrders.map((s, i) => (i === index ? { ...s, ...totals } : s));
-  const live = parts.filter((s, i) => (i === index ? !cancelled : s.status !== "cancelled"));
-  const orderTotals = sumTotals(live);
   const wasSent = part.status !== "pending_send" && part.status !== "failed";
-
+  const parts = order.supplierOrders.map((s, i) => (i === index ? { ...s, ...totals } : s));
+  const live = parts.filter((s, i) => (i === index ? !cancelled : s.status !== "cancelled" && s.status !== "cancel_pending"));
+  // A part the supplier already got waits for his "קיבלתי"; one he never got is cancelled at once.
+  const cancelStatus = wasSent ? "cancel_pending" : "cancelled";
+  const orderTotals = sumTotals(live);
+  
   await Order.updateOne(
     { _id: order._id, accountId: ctx.accountId },
     {
@@ -245,17 +247,17 @@ async function applyPartChange(
         [`supplierOrders.${index}.net`]: totals.net,
         [`supplierOrders.${index}.vat`]: totals.vat,
         [`supplierOrders.${index}.total`]: totals.total,
-        ...(cancelled ? { [`supplierOrders.${index}.status`]: "cancelled" } : wasSent ? { [`supplierOrders.${index}.status`]: "awaiting_confirmation" } : {}),
+        ...(cancelled ? { [`supplierOrders.${index}.status`]: cancelStatus } : wasSent ? { [`supplierOrders.${index}.status`]: "awaiting_confirmation" } : {}),
         net: orderTotals.net,
         vat: orderTotals.vat,
         total: orderTotals.total,
       },
       $push: {
         [`supplierOrders.${index}.statusHistory`]: {
-          status: cancelled ? "cancelled" : wasSent ? "awaiting_confirmation" : part.status,
+          status: cancelled ? cancelStatus : wasSent ? "awaiting_confirmation" : part.status,
           at: now,
           by: ctx.userId,
-          note: cancelled ? "ההזמנה בוטלה" : `עודכן: ${changed.map((c) => (c.newQuantity === 0 ? `${c.name} הוסר` : `${c.name} ${c.oldQuantity}→${c.newQuantity}`)).join(", ")}`,
+          note: cancelled ? (wasSent ? "נשלחה לספק הודעת ביטול" : "ההזמנה בוטלה") : `עודכן: ${changed.map((c) => (c.newQuantity === 0 ? `${c.name} הוסר` : `${c.name} ${c.oldQuantity}→${c.newQuantity}`)).join(", ")}`,
         },
       },
     },
@@ -269,12 +271,12 @@ async function applyPartChange(
         const sender = await senderFor(ctx, order.deliveryAddress);
         const text = buildSupplierOrderMessage({ ...sender, orderNumber: order.number, createdAt: order.createdAt, requestedDeliveryDate: part.requestedDeliveryDate, supplierNotes: part.notes, generalNotes: order.generalNotes, vatRate: order.vatRate, items, totals });
         await Order.updateOne({ _id: order._id }, { $set: { [`supplierOrders.${index}.messageText`]: text, [`supplierOrders.${index}.status`]: "pending_send" } });
-        await Outbox.create({ accountId: ctx.accountId, orderId: order._id, supplierId: part.supplierId, kind: "order", to: part.whatsappPhone, text });
+        await Outbox.create({ accountId: ctx.accountId, orderId: order._id, supplierId: part.supplierId, kind: "order", poll: "approve", to: part.whatsappPhone, text });
       }
     } else {
       const sender = await senderFor(ctx, order.deliveryAddress);
       const text = buildOrderUpdateMessage({ ...sender, orderNumber: order.number, changes: changed, cancelled, totals: cancelled ? undefined : totals });
-      await Outbox.create({ accountId: ctx.accountId, orderId: order._id, supplierId: part.supplierId, kind: cancelled ? "cancel" : "update", to: part.whatsappPhone, text });
+      await Outbox.create({ accountId: ctx.accountId, orderId: order._id, supplierId: part.supplierId, kind: cancelled ? "cancel" : "update", poll: cancelled ? "ack" : "approve", to: part.whatsappPhone, text });
     }
   }
   const updated = await loadOrder(order._id);

@@ -4,6 +4,7 @@ import {
   formatDeliveryLong,
   formatILS,
   formatQty,
+  formatPhone,
   formatVatRate,
   grossPrice,
   roundQty,
@@ -240,6 +241,25 @@ function SupplierOrderCard({ order, supplierOrder: so }: { order: Order; supplie
               {r.note?.replace(/^הספק:\s*/, "")}
             </div>
           ))}
+        </div>
+      )}
+
+      {so.alertAt && (so.status === "awaiting_confirmation" || so.status === "cancel_pending") && (
+        <div className="flex flex-wrap items-center gap-2 bg-red-50 px-4 py-3 text-sm text-red-800 md:px-5">
+          <WarningIcon className="size-4 shrink-0" />
+          <span className="flex-1">הספק לא ענה גם אחרי תזכורת. כדאי להתקשר אליו.</span>
+          {so.whatsappPhone && (
+            <a href={`tel:+${so.whatsappPhone}`} className="font-semibold underline">
+              {formatPhone(so.whatsappPhone)}
+            </a>
+          )}
+        </div>
+      )}
+
+      {so.status === "cancel_pending" && !so.alertAt && (
+        <div className="flex items-center gap-2 bg-amber-50 px-4 py-3 text-sm text-amber-900 md:px-5">
+          <WarningIcon className="size-4 shrink-0" />
+          נשלחה לספק הודעת ביטול. ההזמנה תסומן "בוטלה" כשהספק יענה "קיבלתי".
         </div>
       )}
 

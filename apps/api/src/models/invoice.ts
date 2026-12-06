@@ -11,6 +11,15 @@ const invoiceSchema = new Schema(
     /** Path relative to the private upload folder. */
     fileKey: { type: String, required: true },
     mime: { type: String, required: true },
+    /** Invoice vs order check (Claude reads the invoice). */
+    check: {
+      status: { type: String, default: "pending" },
+      orderId: { type: Schema.Types.ObjectId, default: null },
+      orderNumber: { type: Number, default: null },
+      summary: { type: String, default: "" },
+      discrepancies: { type: [{ product: String, issue: String, _id: false }], default: [] },
+      checkedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true },
 );

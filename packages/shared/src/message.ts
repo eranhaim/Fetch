@@ -82,7 +82,7 @@ export function buildSupplierOrderMessage(input: SupplierMessageInput): string {
   const notes = [input.standingNotes, input.supplierNotes, input.generalNotes].map((n) => n?.trim()).filter(Boolean);
   if (notes.length > 0) lines.push(`הערות: ${notes.join(" | ")}`, "");
 
-  lines.push(`✅ לאישור ההזמנה השיבו להודעה הזו: *מאושר*`);
+  lines.push(`✅ לאישור ההזמנה לחצו *מאשר* בסקר שמתחת להודעה, או השיבו: *מאשר*`);
   lines.push(`_נשלח באמצעות Fetch_`);
   return lines.join("\n");
 }
@@ -102,6 +102,7 @@ export function buildOrderUpdateMessage(input: UpdateMessageInput): string {
   if (input.cancelled) {
     lines.push(`❌ *ביטול הזמנה ${input.orderNumber} – ${input.businessName}*`, "");
     lines.push("ההזמנה בוטלה. נא לא לספק אותה.", "");
+    lines.push("נא לאשר שקיבלתם את הביטול: לחצו *קיבלתי* בסקר, או השיבו: *קיבלתי*", "");
   } else {
     lines.push(`✏️ *עדכון להזמנה ${input.orderNumber} – ${input.businessName}*`, "");
     for (const change of input.changes) {
@@ -113,13 +114,35 @@ export function buildOrderUpdateMessage(input: UpdateMessageInput): string {
     lines.push("");
   }
   lines.push(...senderBlock(input), "");
-  lines.push(input.cancelled ? "תודה על ההבנה 🙏" : "✅ לאישור העדכון השיבו: *מאושר*");
+  lines.push(input.cancelled ? "תודה על ההבנה 🙏" : "✅ לאישור ההזמנה המעודכנת לחצו *מאשר* בסקר, או השיבו: *מאשר*");
   return lines.join("\n");
 }
 
 /** Words that mean "approved" in a supplier's reply. */
-const APPROVAL = /(^|\s)(מאושר|אושר|אושרה|מאשר|מאשרת|אישור|סגור|בסדר|אוקיי|אוקי|ok|okay|יאללה|👍|✅|👌)(\s|$|[.!])/i;
+const APPROVAL = /(^|\s)(מאושר|אושר|אושרה|מאשר|מאשרת|אישור|קיבלתי|התקבל|סגור|בסדר|אוקיי|אוקי|ok|okay|יאללה|👍|✅|👌)(\s|$|[.!])/i;
 
 export function isApprovalText(text: string): boolean {
   return APPROVAL.test(` ${text.trim()} `) || /^[👍✅👌🙏\s]+$/u.test(text.trim());
+}
+
+/** A short reminder when the supplier did not answer. */
+export function buildReminderMessage(input: { businessName: string; orderNumber: number; cancelling: boolean }): string {
+  return input.cancelling
+    ? `⏰ *תזכורת – ביטול הזמנה ${input.orderNumber}* (${input.businessName})
+
+ההזמנה בוטלה. נא לאשר: לחצו *קיבלתי* בסקר, או השיבו *קיבלתי*. תודה!`
+    : `⏰ *תזכורת – הזמנה ${input.orderNumber}* (${input.businessName})
+
+ההזמנה עדיין מחכה לאישור. לחצו *מאשר* בסקר, או השיבו *מאשר*. תודה!`;
+}
+
+/** Invoice and order do not match: a message to the supplier. */
+export function buildDiscrepancyMessage(input: { businessName: string; orderNumber: number; lines: string[] }): string {
+  return [
+    `⚠️ *פער בין ההזמנה לחשבונית – הזמנה ${input.orderNumber}* (${input.businessName})`,
+    "",
+    ...input.lines.map((l) => `• ${l}`),
+    "",
+    "נא לבדוק ולעדכן אותנו (זיכוי / השלמה). תודה!",
+  ].join("\n");
 }

@@ -12,6 +12,7 @@ Incoming private text messages are posted to the Fetch API (API_EVENTS_URL) as
 Only messages are forwarded; the API stores only what belongs to supplier orders.
 """
 
+import hashlib
 import hmac
 import json
 import logging
@@ -25,6 +26,7 @@ import segno
 from neonize.client import NewClient
 from neonize.events import ConnectedEv, LoggedOutEv, MessageEv
 from neonize.utils import build_jid
+from neonize.utils.enum import VoteType
 
 SECRET = os.environ.get("FETCH_SECRET", "")
 EVENTS_URL = os.environ.get("API_EVENTS_URL", "http://app:4000/api/internal/whatsapp/events")
@@ -35,6 +37,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("fetch-bot")
 
 state = {"state": "disconnected", "qr": None, "phone": None}
+
+# Poll options the API can ask for. WhatsApp sends a vote as the SHA-256 of the option text.
+POLL_OPTIONS = ["✅ מאשר", "⚠️ יש בעיה", "✅ קיבלתי"]
+OPTION_BY_HASH = {hashlib.sha256(o.encode()).digest(): o for o in POLL_OPTIONS}
 lock = threading.Lock()
 client: NewClient | None = None
 
@@ -90,12 +96,26 @@ def make_client() -> NewClient:
         if source.IsFromMe or source.IsGroup:
             return
         message = event.Message
-        text = message.conversation or message.extendedTextMessage.text
-        if not text:
-            return
         # With WhatsApp's "LID" addressing, the phone number is in SenderAlt.
         sender = source.SenderAlt if source.Sender.Server == "lid" and source.SenderAlt.User else source.Sender
-        quoted = message.extendedTextMessage.contextInfo.stanzaID or None
+        if message.HasField("pollUpdateMessage"):
+            # A tap on a poll option ("מאשר" / "קיבלתי" / "יש בעיה"): forward it as a reply to that poll.
+            try:
+                vote = _c.decrypt_poll_vote(event)
+            except Exception as error:  # noqa: BLE001
+                log.warning("poll vote decrypt failed: %s", error)
+                return
+            chosen = [OPTION_BY_HASH.get(h) for h in vote.selectedOptions]
+            chosen = [c for c in chosen if c]
+            if not chosen:
+                return
+            text = chosen[0].split(" ", 1)[1]
+            quoted = message.pollUpdateMessage.pollCreationMessageKey.ID or None
+        else:
+            text = message.conversation or message.extendedTextMessage.text
+            if not text:
+                return
+            quoted = message.extendedTextMessage.contextInfo.stanzaID or None
         payload = {"type": "message", "from": sender.User, "text": text}
         if quoted:
             payload["quotedId"] = quoted
@@ -155,11 +175,19 @@ class Handler(BaseHTTPRequestHandler):
             if state["state"] != "connected" or client is None:
                 return self.reply(503, {"error": "WhatsApp is not connected"})
             to, text = str(data.get("to", "")), str(data.get("text", ""))
+            poll = data.get("poll")  # {"name": "...", "options": ["✅ מאשר", ...]}
             if not to.isdigit() or not text:
                 return self.reply(400, {"error": "bad request"})
             try:
-                response = client.send_message(build_jid(to), text)
-                return self.reply(200, {"id": response.ID})
+                jid = build_jid(to)
+                response = client.send_message(jid, text)
+                result = {"id": response.ID}
+                if poll and poll.get("options"):
+                    options = [o for o in poll["options"] if o in POLL_OPTIONS]
+                    if len(options) >= 2:
+                        poll_message = client.build_poll_vote_creation(str(poll.get("name", ""))[:250], options, VoteType.SINGLE)
+                        result["pollId"] = client.send_message(jid, poll_message).ID
+                return self.reply(200, result)
             except Exception as error:  # noqa: BLE001
                 log.warning("send to %s failed: %s", to, error)
                 return self.reply(502, {"error": str(error)[:300]})

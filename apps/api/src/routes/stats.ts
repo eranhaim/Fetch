@@ -28,7 +28,7 @@ export async function statsRoutes(app: FastifyInstance) {
       { $addFields: { month: { $dateToString: { format: "%Y-%m", date: "$createdAt", timezone: TIME_ZONE } } } },
       { $match: { month: { $in: [monthKey, lastMonthKey] } } },
       { $unwind: "$supplierOrders" },
-      { $match: { "supplierOrders.status": { $ne: "cancelled" } } },
+      { $match: { "supplierOrders.status": { $nin: ["cancelled", "cancel_pending"] } } },
       {
         $group: {
           _id: { month: "$month", supplierId: "$supplierOrders.supplierId" },
@@ -91,7 +91,7 @@ export async function statsRoutes(app: FastifyInstance) {
       { $match: { accountId, createdAt: { $gte: since } } },
       { $addFields: { key: { $dateToString: { format: daily ? "%Y-%m-%d" : "%Y-%m", date: "$createdAt", timezone: TIME_ZONE } } } },
       { $unwind: "$supplierOrders" },
-      { $match: { "supplierOrders.status": { $ne: "cancelled" } } },
+      { $match: { "supplierOrders.status": { $nin: ["cancelled", "cancel_pending"] } } },
       {
         $group: {
           _id: { key: "$key", supplierId: "$supplierOrders.supplierId" },
