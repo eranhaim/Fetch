@@ -147,3 +147,37 @@ export function useDeleteInvoice() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["invoices"] }),
   });
 }
+
+// ── Employees ─────────────────────────────────────────────────────────
+
+export interface TeamUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: "owner" | "member" | "admin";
+  lastLoginAt: string | null;
+}
+
+export function useTeam() {
+  return useQuery({ queryKey: ["team"], queryFn: () => api<{ users: TeamUser[] }>("/team").then((r) => r.users) });
+}
+
+export function useAddEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { name: string; phone: string; email: string; password: string }) => api<{ user: TeamUser }>("/team", { body: input }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["team"] }),
+  });
+}
+
+export function useRemoveEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/team/${id}`, { method: "DELETE" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["team"] }),
+  });
+}
+
+export const useDecideOrder = () =>
+  useOrderMutation(({ orderId, approve }: { orderId: string; approve: boolean }) => api<{ order: Order }>(`/orders/${orderId}/approval`, { body: { approve } }));

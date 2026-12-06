@@ -16,6 +16,8 @@ const envSchema = z.object({
   WHATSAPP_SERVICE_URL: z.string().optional(),
   /** Shared secret between the API and the WhatsApp service. */
   WHATSAPP_SECRET: z.string().optional(),
+  /** Public address of the app, for links in WhatsApp messages. */
+  APP_URL: z.string().default("https://fetch.64.176.175.97.nip.io"),
   TRUST_PROXY: z
     .enum(["true", "false"])
     .default("false")

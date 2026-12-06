@@ -23,6 +23,7 @@ import { uploadRoutes } from "./routes/uploads.ts";
 import { invoiceRoutes } from "./routes/invoices.ts";
 import { priceListRoutes } from "./routes/pricelist.ts";
 import { whatsappRoutes } from "./routes/whatsapp.ts";
+import { teamRoutes } from "./routes/team.ts";
 
 export async function buildApp() {
   const app = Fastify({
@@ -79,6 +80,7 @@ export async function buildApp() {
     await protectedApp.register(uploadRoutes);
     await protectedApp.register(priceListRoutes);
     await protectedApp.register(invoiceRoutes);
+    await protectedApp.register(teamRoutes);
   });
 
   // Production: serve the built web app, with SPA fallback to index.html.

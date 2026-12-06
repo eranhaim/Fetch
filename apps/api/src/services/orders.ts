@@ -3,6 +3,7 @@ import {
   buildSupplierOrderMessage,
   CLOSED_STATUSES,
   computeTotals,
+  formatILS,
   lineTotal,
   nextDeliveryDate,
   roundQty,
@@ -15,6 +16,8 @@ import { Types } from "mongoose";
 import type { AuthContext } from "../lib/auth.ts";
 import { HttpError, notFound } from "../lib/errors.ts";
 import { Account } from "../models/account.ts";
+import { config } from "../config.ts";
+import { notifyOwner } from "../lib/whatsapp.ts";
 import { nextOrderNumber } from "../models/counter.ts";
 import { Order } from "../models/order.ts";
 import { Outbox } from "../models/outbox.ts";
@@ -63,6 +66,9 @@ export async function createOrder(ctx: AuthContext, input: ParsedOrderInput, now
   if (suppliers.length !== supplierIds.length) throw new HttpError(409, "אחד הספקים בסל הוסר. נא לרענן את הסל.");
 
   const vatRate = sender.vatRate;
+  // An employee's order waits for the owner before the bot sends it.
+  const needsOwner = ctx.role === "member" && !ctx.managedBy;
+  const firstStatus: SupplierOrderStatus = needsOwner ? "awaiting_owner" : "pending_send";
   const orderNumber = await nextOrderNumber(ctx.accountId.toString());
   const supplierOptions = new Map((input.suppliers ?? []).map((s) => [s.supplierId, s]));
 
@@ -104,8 +110,8 @@ export async function createOrder(ctx: AuthContext, input: ParsedOrderInput, now
         ...totals,
         requestedDeliveryDate,
         notes,
-        status: "pending_send" as SupplierOrderStatus,
-        statusHistory: [{ status: "pending_send", at: now, by: ctx.userId }],
+        status: firstStatus,
+        statusHistory: [{ status: firstStatus, at: now, by: ctx.userId }],
         messageText,
       };
     })
@@ -121,6 +127,7 @@ export async function createOrder(ctx: AuthContext, input: ParsedOrderInput, now
       businessName: sender.businessName,
       deliveryAddress: sender.deliveryAddress,
       generalNotes: input.generalNotes ?? "",
+      approval: { required: needsOwner, status: needsOwner ? "pending" : "approved", requestedBy: needsOwner ? sender.contactName : "", at: needsOwner ? null : now },
       vatRate,
       supplierOrders,
       itemCount: quantities.size,
@@ -130,22 +137,18 @@ export async function createOrder(ctx: AuthContext, input: ParsedOrderInput, now
       createdAt: now,
     });
 
-    const outbox = supplierOrders
-      .filter((so) => so.whatsappPhone)
-      .map((so) => ({ accountId: ctx.accountId, orderId: order._id, supplierId: so.supplierId, kind: "order", poll: "approve", to: so.whatsappPhone, text: so.messageText }));
-    if (outbox.length) await Outbox.insertMany(outbox);
-    const noPhone = supplierOrders.filter((so) => !so.whatsappPhone);
-    for (const so of noPhone) {
-      await Order.updateOne(
-        { _id: order._id, "supplierOrders.supplierId": so.supplierId },
-        { $set: { "supplierOrders.$.status": "failed", "supplierOrders.$.lastError": "לספק אין מספר וואטסאפ" }, $push: { "supplierOrders.$.statusHistory": { status: "failed", at: now, note: "לספק אין מספר וואטסאפ" } } },
-      );
+    if (needsOwner) {
+      await notifyOwner(ctx.accountId, `📝 *${sender.contactName}* הכין/ה הזמנה #${orderNumber} (${supplierOrders.length} ספקים, ${formatILS(totals.total)}).
+לאישור ושליחה לספקים:
+${config.APP_URL}/orders/${order._id}`);
+    } else {
+      await queueSupplierMessages(order._id, ctx.accountId, now);
     }
 
     await Product.bulkWrite(
       products.map((p) => ({ updateOne: { filter: { _id: p._id, accountId: ctx.accountId }, update: { $inc: { orderCount: 1 }, $set: { lastOrderedAt: now } } } })),
     );
-    const saved = noPhone.length ? await Order.findById(order._id).lean() : order.toObject();
+    const saved = await Order.findById(order._id).lean();
     return { order: saved ?? order.toObject(), duplicate: false };
   } catch (error) {
     if ((error as { code?: number }).code === 11000) {
@@ -282,4 +285,43 @@ async function applyPartChange(
   const updated = await loadOrder(order._id);
   if (!updated) throw notFound("ההזמנה");
   return updated;
+}
+
+/** Puts the order message of every part in the outbox (or marks it failed when the supplier has no phone). */
+async function queueSupplierMessages(orderId: Types.ObjectId, accountId: Types.ObjectId, now: Date): Promise<void> {
+  const order = await Order.findById(orderId).select({ supplierOrders: 1 }).lean();
+  if (!order) return;
+  const parts = order.supplierOrders.filter((so) => so.status === "pending_send" || so.status === "awaiting_owner");
+  const withPhone = parts.filter((so) => so.whatsappPhone);
+  if (withPhone.length) {
+    await Outbox.insertMany(withPhone.map((so) => ({ accountId, orderId, supplierId: so.supplierId, kind: "order", poll: "approve", to: so.whatsappPhone, text: so.messageText })));
+  }
+  for (const so of parts) {
+    const status = so.whatsappPhone ? "pending_send" : "failed";
+    const note = so.whatsappPhone ? "" : "לספק אין מספר וואטסאפ";
+    await Order.updateOne(
+      { _id: orderId, "supplierOrders.supplierId": so.supplierId },
+      { $set: { "supplierOrders.$.status": status, "supplierOrders.$.lastError": note }, $push: { "supplierOrders.$.statusHistory": { status, at: now, note } } },
+    );
+  }
+}
+
+/** The owner approves (the bot sends to the suppliers) or rejects an employee's order. */
+export async function decideOrder(ctx: AuthContext, orderId: string, approve: boolean) {
+  if (ctx.role === "member" && !ctx.managedBy) throw new HttpError(403, "רק בעל העסק מאשר הזמנות");
+  const order = await Order.findOne({ _id: orderId, accountId: ctx.accountId, "approval.status": "pending" }).lean();
+  if (!order) throw notFound("הזמנה שממתינה לאישור");
+  const now = new Date();
+  await Order.updateOne({ _id: order._id }, { $set: { "approval.status": approve ? "approved" : "rejected", "approval.at": now } });
+  if (approve) {
+    await queueSupplierMessages(order._id, ctx.accountId, now);
+  } else {
+    for (const so of order.supplierOrders) {
+      await Order.updateOne(
+        { _id: order._id, "supplierOrders.supplierId": so.supplierId },
+        { $set: { "supplierOrders.$.status": "cancelled" }, $push: { "supplierOrders.$.statusHistory": { status: "cancelled", at: now, note: "בעל העסק לא אישר" } } },
+      );
+    }
+  }
+  return (await Order.findById(order._id).lean())!;
 }

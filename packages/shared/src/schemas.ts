@@ -256,3 +256,13 @@ export const invoiceUpdateSchema = z.object({
 export const trendQuerySchema = z.object({
   months: z.coerce.number().int().refine((m) => [1, 3, 6, 12].includes(m), "טווח לא תקין").default(3),
 });
+
+// ── Employees ───────────────────────────────────────────────────────
+
+export const employeeCreateSchema = z.object({
+  name: text(80).min(2, "נא להזין שם"),
+  phone,
+  email: z.union([z.literal(""), z.string().trim().toLowerCase().pipe(z.email("כתובת אימייל לא תקינה"))]).optional(),
+  password: z.string().min(8, "הסיסמה צריכה לפחות 8 תווים").max(128),
+});
+export type EmployeeCreateInput = z.input<typeof employeeCreateSchema>;

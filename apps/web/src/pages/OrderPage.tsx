@@ -17,7 +17,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { CheckIcon, EditIcon, MinusIcon, PlusIcon, ReorderIcon, SuccessIcon, TrashIcon, WarningIcon, WhatsAppIcon } from "../components/icons.tsx";
+import { CheckIcon, EditIcon, InfoIcon, MinusIcon, PlusIcon, ReorderIcon, SuccessIcon, TrashIcon, WarningIcon, WhatsAppIcon } from "../components/icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { EmptyState, Skeleton, StatusBadge } from "../components/ui/Feedback.tsx";
 import { Page, PageHeader, container } from "../components/ui/Page.tsx";
@@ -27,7 +27,8 @@ import { useCart } from "../lib/cart.ts";
 import { cn } from "../lib/cn.ts";
 import { mergeItems, reorderToCart } from "../lib/orders.ts";
 import { useCatalog, useOrder } from "../lib/queries.ts";
-import { useCancelOrder, useChangeOrderItems, useRetrySend, useSystemStatus } from "../lib/queries-extra.ts";
+import { useCancelOrder, useChangeOrderItems, useDecideOrder, useRetrySend, useSystemStatus } from "../lib/queries-extra.ts";
+import { useMe } from "../lib/queries.ts";
 
 export function OrderPage() {
   const { orderId } = useParams();
@@ -102,6 +103,8 @@ export function OrderPage() {
           )}
         </AnimatePresence>
 
+        <OwnerApproval order={order} />
+
         {order.supplierOrders.map((so, i) => (
           <motion.div key={so.supplierId} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 * i }}>
             <SupplierOrderCard order={order} supplierOrder={so} />
@@ -151,6 +154,7 @@ function SupplierOrderCard({ order, supplierOrder: so }: { order: Order; supplie
   const photo = (productId: string, saved: string) => saved || catalog?.products.find((p) => p.id === productId)?.imageUrl || "";
   const closed = CLOSED_STATUSES.includes(so.status);
   const replies = (so.statusHistory ?? []).filter((e) => e.note?.startsWith("הספק:"));
+  const chat = so.conversation ?? [];
   const botDown = system && system.whatsapp !== "connected";
   const waiting = so.status === "pending_send" || so.status === "failed";
 
@@ -233,12 +237,23 @@ function SupplierOrderCard({ order, supplierOrder: so }: { order: Order; supplie
         <span className="text-base font-bold tabular">{formatILS(so.total)} כולל מע״מ</span>
       </div>
 
-      {replies.length > 0 && (
+      {so.issueSummary && (
+        <div className="flex gap-2 border-t border-line bg-sky-50 px-4 py-3 text-sm text-sky-900 md:px-5">
+          <InfoIcon className="mt-0.5 size-4 shrink-0" />
+          <span>
+            <b>מה הבוט הבין מהספק:</b> {so.issueSummary}
+          </span>
+        </div>
+      )}
+
+      {(chat.length > 0 || replies.length > 0) && (
         <div className="space-y-2 border-t border-line px-4 py-3 md:px-5">
-          {replies.map((r, i) => (
-            <div key={i} className="max-w-md rounded-2xl rounded-ss-sm bg-[#DCF8C6] px-3.5 py-2 text-[14px]">
-              <div className="text-xs font-semibold text-whatsapp-dark">{so.supplierName} · {formatDateTime(r.at)}</div>
-              {r.note?.replace(/^הספק:\s*/, "")}
+          {(chat.length > 0 ? chat : replies.map((r) => ({ from: "supplier" as const, text: r.note?.replace(/^הספק:\s*/, "") ?? "", at: r.at }))).map((m, i) => (
+            <div key={i} className={cn("max-w-md rounded-2xl px-3.5 py-2 text-[14px]", m.from === "supplier" ? "rounded-ss-sm bg-[#DCF8C6]" : "ms-auto rounded-se-sm bg-surface")}>
+              <div className="text-xs font-semibold text-ink/60">
+                {m.from === "supplier" ? so.supplierName : "הבוט של Fetch"} · {formatDateTime(m.at)}
+              </div>
+              <div className="whitespace-pre-wrap">{m.text}</div>
             </div>
           ))}
         </div>
@@ -322,6 +337,38 @@ function Confetti() {
           {CONFETTI[i % CONFETTI.length]}
         </motion.span>
       ))}
+    </div>
+  );
+}
+
+/** An employee's order: the owner approves it (the bot sends it) or rejects it. */
+function OwnerApproval({ order }: { order: Order }) {
+  const { data: me } = useMe();
+  const decide = useDecideOrder();
+  if (order.approval?.status !== "pending") return null;
+  const canDecide = me?.user.role !== "member" || Boolean(me?.managedBy);
+  const run = (approve: boolean) =>
+    decide.mutate(
+      { orderId: order.id, approve },
+      { onSuccess: () => toast.success(approve ? "אושר! הבוט שולח לספקים." : "ההזמנה לא אושרה"), onError: (e) => toast.error(errorMessage(e)) },
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-3xl bg-amber-50 p-5 text-amber-950">
+      <WarningIcon className="size-6 shrink-0" />
+      <div className="flex-1">
+        <div className="font-bold">{order.approval.requestedBy} הכין/ה את ההזמנה</div>
+        <div className="text-sm">{canDecide ? "בדקו ואשרו – הבוט ישלח לספקים מיד." : "ממתינה לאישור בעל העסק."}</div>
+      </div>
+      {canDecide && (
+        <div className="flex gap-2">
+          <Button onClick={() => run(true)} loading={decide.isPending}>
+            <CheckIcon className="size-4" /> אישור ושליחה
+          </Button>
+          <Button variant="outline" onClick={() => confirm("לא לאשר את ההזמנה?") && run(false)}>
+            לא לאשר
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -232,3 +232,54 @@ ${JSON.stringify(orders)}
   if (!response.parsed_output) throw new Error("invoice check: no result");
   return response.parsed_output;
 }
+
+// ── Supplier chat (the bot understands the supplier and asks) ─────────
+
+const SupplierTurn = z.object({
+  intent: z.enum(["approve", "cancel_ack", "issue", "question", "other"]).describe(
+    "approve = the supplier confirms the order; cancel_ack = confirms he got the cancellation; issue = a problem (missing stock, price, date...); question = he asks something; other",
+  ),
+  reply: z.string().describe("The bot's short WhatsApp answer to the supplier, in Hebrew, polite, max 2 sentences. Empty if nothing to say."),
+  owner_summary: z
+    .string()
+    .nullable()
+    .describe("When the problem or request is clear: one short Hebrew sentence for the business owner (what happened and what he needs to decide). Else null."),
+});
+export type SupplierTurn = z.infer<typeof SupplierTurn>;
+
+const SUPPLIER_SYSTEM = `You are the WhatsApp ordering bot of Fetch. You talk with a SUPPLIER on behalf of a small business (the customer).
+Goals: get a clear answer about the order. If the supplier has a problem (out of stock, price change, delivery date, an invoice difference),
+ask short, specific follow-up questions until it is clear (which product, how much he can supply, the new price or date, a credit note...),
+then summarise it for the business owner. Never promise anything for the business owner and never change the order yourself:
+say you will pass it on. Write natural, short Hebrew. Do not repeat the whole order.`;
+
+export async function supplierTurn(context: {
+  businessName: string;
+  orderNumber: number;
+  status: string;
+  items: { name: string; quantity: number }[];
+  conversation: { from: string; text: string }[];
+}): Promise<SupplierTurn> {
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 2000,
+    betas: [FALLBACK_BETA],
+    fallbacks: "default",
+    output_config: { effort: "low", format: betaZodOutputFormat(SupplierTurn) },
+    system: SUPPLIER_SYSTEM,
+    messages: [
+      {
+        role: "user",
+        content: `Business: ${context.businessName}. Order #${context.orderNumber}, status: ${context.status}.
+Items: ${context.items.map((i) => `${i.name} × ${i.quantity}`).join(", ")}
+
+Chat so far (oldest first):
+${context.conversation.map((m) => `${m.from === "bot" ? "BOT" : "SUPPLIER"}: ${m.text}`).join("\n")}
+
+Answer the supplier's last message.`,
+      },
+    ],
+  });
+  if (!response.parsed_output) throw new Error("supplier turn: no result");
+  return response.parsed_output;
+}

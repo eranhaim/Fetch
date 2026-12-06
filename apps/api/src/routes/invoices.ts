@@ -7,6 +7,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { checkInvoiceAgainstOrders, isAiEnabled } from "../lib/ai.ts";
 import { Order } from "../models/order.ts";
 import { Outbox } from "../models/outbox.ts";
+import { notifyOwner } from "../lib/whatsapp.ts";
 import type { FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
@@ -57,15 +58,21 @@ export async function checkInvoice(invoiceId: string, log?: FastifyBaseLogger): 
     if (!match) return void (await setCheck({ status: "no_order", summary: result.summary }));
     const mismatch = !result.matches && result.discrepancies.length > 0;
     await setCheck({ status: mismatch ? "mismatch" : "ok", orderId: match.order._id, orderNumber: match.order.number, summary: result.summary, discrepancies: result.discrepancies });
-    if (mismatch && match.part.whatsappPhone) {
-      await Outbox.create({
-        accountId: invoice.accountId,
-        orderId: match.order._id,
-        supplierId: invoice.supplierId,
-        kind: "discrepancy",
-        to: match.part.whatsappPhone,
-        text: buildDiscrepancyMessage({ businessName: match.order.businessName, orderNumber: match.order.number, lines: result.discrepancies.map((d) => `${d.product}: ${d.issue}`) }),
-      });
+    if (mismatch) {
+      const lines = result.discrepancies.map((d) => `${d.product}: ${d.issue}`);
+      // Partners: tell both sides, and keep talking with the supplier (his replies go to the bot chat).
+      await notifyOwner(invoice.accountId, `⚠️ *פער בחשבונית של ${match.part.supplierName}* – הזמנה ${match.order.number}
+${lines.map((l) => `• ${l}`).join("\n")}
+
+הבוט פנה לספק ויעדכן אותך.`);
+      if (match.part.whatsappPhone) {
+        const text = buildDiscrepancyMessage({ businessName: match.order.businessName, orderNumber: match.order.number, lines });
+        await Outbox.create({ accountId: invoice.accountId, orderId: match.order._id, supplierId: invoice.supplierId, kind: "discrepancy", to: match.part.whatsappPhone, text });
+        await Order.updateOne(
+          { _id: match.order._id, "supplierOrders.supplierId": invoice.supplierId },
+          { $push: { "supplierOrders.$.conversation": { from: "bot", text, at: new Date() } }, $set: { "supplierOrders.$.issueSummary": result.summary } },
+        );
+      }
     }
   } catch (error) {
     log?.warn({ err: error, invoiceId }, "invoice check failed");

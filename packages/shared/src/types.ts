@@ -180,11 +180,17 @@ export interface SupplierOrder {
   reminderSentAt?: string | null;
   /** Set when the supplier did not answer after the reminder: the owner is alerted. */
   alertAt?: string | null;
+  /** The chat between the bot and the supplier about this part. */
+  conversation?: { from: "supplier" | "bot"; text: string; at: string }[];
+  /** What the bot understood from the supplier (shown to the owner). */
+  issueSummary?: string;
 }
 
 export interface Order {
   id: string;
   number: number;
+  /** Orders by employees wait for the owner. */
+  approval?: { required: boolean; status: "pending" | "approved" | "rejected"; requestedBy: string; at: string | null };
   businessName: string;
   deliveryAddress: string;
   generalNotes: string;

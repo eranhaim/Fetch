@@ -92,6 +92,7 @@ export type StatusTone = "neutral" | "info" | "warning" | "success" | "danger";
 
 /** Status of the part of an order that goes to one supplier (spec section 12). */
 export const SUPPLIER_ORDER_STATUSES = [
+  { id: "awaiting_owner", label: "ממתינה לאישור בעל העסק", tone: "warning" },
   { id: "pending_send", label: "ממתינה לשליחה", tone: "warning" },
   { id: "sent", label: "ההזמנה נשלחה", tone: "info" },
   { id: "received", label: "ההודעה התקבלה", tone: "info" },

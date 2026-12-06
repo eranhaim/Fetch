@@ -1,4 +1,6 @@
-import { buildReminderMessage, isApprovalText, normalizePhone, type SupplierOrderStatus } from "@fetch/shared";
+import { buildReminderMessage, isApprovalText, israelNow, normalizePhone, weekdayOf, type SupplierOrderStatus } from "@fetch/shared";
+import { Account } from "../models/account.ts";
+import { isAiEnabled, supplierTurn, type SupplierTurn } from "./ai.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { Types } from "mongoose";
 import { config } from "../config.ts";
@@ -107,7 +109,7 @@ async function tick(): Promise<void> {
             await setSupplierStatus(job.orderId, job.supplierId, "awaiting_confirmation", { "supplierOrders.$.sentAt": now, "supplierOrders.$.lastError": "", ...waiting }, pushIds);
           } else if (job.kind === "update" || job.kind === "cancel") {
             await Order.updateOne({ _id: job.orderId, "supplierOrders.supplierId": job.supplierId }, { $set: waiting, $push: pushIds });
-          } else if (job.kind === "reminder") {
+          } else if (job.kind === "reminder" || job.kind === "discrepancy" || job.kind === "reply") {
             await Order.updateOne({ _id: job.orderId, "supplierOrders.supplierId": job.supplierId }, { $push: pushIds });
           }
         }
@@ -139,6 +141,7 @@ const ALERT_AFTER_MS = 60 * 60 * 1000;
 const WAITING: SupplierOrderStatus[] = ["awaiting_confirmation", "cancel_pending"];
 
 async function remindAndAlert(): Promise<void> {
+  if (isQuietTime()) return;
   const now = Date.now();
   const orders = await Order.find({
     supplierOrders: { $elemMatch: { status: { $in: WAITING }, waitingSince: { $ne: null, $lte: new Date(now - REMINDER_AFTER_MS) }, alertAt: null } },
@@ -221,17 +224,23 @@ export async function handleIncoming(message: { from: string; text: string; quot
 
   const byQuote = message.quotedId ? parts.find((p) => p.part.messageIds.includes(message.quotedId!)) : undefined;
   const numbers = [...message.text.matchAll(/\d{4,6}/g)].map((m) => Number(m[0]));
-  const open = parts.filter((p) => OPEN.includes(p.part.status as SupplierOrderStatus));
+  // Open = waiting for an answer, or a chat with the bot in the last 48 hours (for example about an invoice).
+  const recentChat = (p: (typeof parts)[number]) => {
+    const last = p.part.conversation?.at(-1);
+    return Boolean(last?.at && Date.now() - new Date(last.at).getTime() < 48 * 60 * 60 * 1000);
+  };
+  const open = parts.filter((p) => OPEN.includes(p.part.status as SupplierOrderStatus) || recentChat(p));
   const byNumber = open.find((p) => numbers.includes(p.order.number));
   const target = byQuote ?? byNumber ?? (open.length === 1 ? open[0] : undefined);
   const approval = isApprovalText(message.text);
 
   if (!target) {
-    if (approval && open.length > 1) {
+    if (open.length > 1) {
       await Outbox.create({
         kind: "reply",
         to: from,
-        text: `תודה! יש כמה הזמנות פתוחות (${open.map((p) => `${p.order.number} – ${p.order.businessName}`).join(", ")}).\nלאישור, השיבו (Reply) על הודעת ההזמנה עצמה, או כתבו "מאושר" עם מספר ההזמנה.`,
+        text: `תודה! יש כמה הזמנות פתוחות (${open.map((p) => `${p.order.number} – ${p.order.businessName}`).join(", ")}).
+השיבו (Reply) על ההודעה של ההזמנה הנכונה, או כתבו את מספר ההזמנה.`,
       });
     }
     return;
@@ -239,32 +248,81 @@ export async function handleIncoming(message: { from: string; text: string; quot
 
   const now = new Date();
   const note = message.text.slice(0, 500);
+  const filter = { _id: target.order._id, "supplierOrders.supplierId": target.part.supplierId };
   const cancelling = target.part.status === "cancel_pending";
-  if (approval && OPEN.includes(target.part.status as SupplierOrderStatus)) {
-    // "מאשר" confirms an order; "קיבלתי" on a cancellation closes it as cancelled.
-    const status = cancelling ? "cancelled" : "confirmed";
-    await Order.updateOne(
-      { _id: target.order._id, "supplierOrders.supplierId": target.part.supplierId },
-      {
-        $set: { "supplierOrders.$.status": status, "supplierOrders.$.waitingSince": null, "supplierOrders.$.alertAt": null },
-        $push: { "supplierOrders.$.statusHistory": { status, at: now, note: `הספק: ${note}` } },
-      },
-    );
+  const waitingForAnswer = OPEN.includes(target.part.status as SupplierOrderStatus);
+
+  const close = async (status: SupplierOrderStatus) => {
+    await Order.updateOne(filter, {
+      $set: { "supplierOrders.$.status": status, "supplierOrders.$.waitingSince": null, "supplierOrders.$.alertAt": null },
+      $push: { "supplierOrders.$.statusHistory": { status, at: now, note: `הספק: ${note}` }, "supplierOrders.$.conversation": { from: "supplier", text: note, at: now } },
+    });
     await Outbox.create({
       accountId: target.order.accountId,
       orderId: target.order._id,
       supplierId: target.part.supplierId,
       kind: "reply",
       to: from,
-      text: cancelling
+      text: status === "cancelled"
         ? `👍 תודה! הביטול של הזמנה ${target.order.number} (${target.order.businessName}) נרשם.`
         : `✅ תודה! הזמנה ${target.order.number} של ${target.order.businessName} סומנה כמאושרת.`,
     });
-  } else {
-    // Any other text: the owner sees it on the order page.
-    await Order.updateOne(
-      { _id: target.order._id, "supplierOrders.supplierId": target.part.supplierId },
-      { $push: { "supplierOrders.$.statusHistory": { status: target.part.status, at: now, note: `הספק: ${note}` } } },
-    );
+  };
+
+  if (approval && waitingForAnswer) return close(cancelling ? "cancelled" : "confirmed");
+
+  // Any other text: Claude understands the supplier, asks follow-up questions, and summarises for the owner.
+  await Order.updateOne(filter, { $push: { "supplierOrders.$.conversation": { from: "supplier", text: note, at: now } } });
+  const conversation = [...(target.part.conversation ?? []), { from: "supplier", text: note, at: now }];
+  const botTurns = conversation.filter((m) => m.from === "bot").length;
+  let turn: SupplierTurn | null = null;
+  if (isAiEnabled() && botTurns < 8) {
+    try {
+      turn = await supplierTurn({
+        businessName: target.order.businessName,
+        orderNumber: target.order.number,
+        status: target.part.status,
+        items: target.part.items.map((i) => ({ name: i.name, quantity: i.quantity })),
+        conversation: conversation.slice(-12).map((m) => ({ from: m.from ?? "supplier", text: m.text ?? "" })),
+      });
+    } catch (error) {
+      log?.warn({ err: error }, "supplier turn failed");
+    }
   }
+  if (turn && waitingForAnswer && (turn.intent === "approve" || (cancelling && turn.intent === "cancel_ack"))) {
+    return close(cancelling ? "cancelled" : "confirmed");
+  }
+  const summary = turn?.owner_summary?.trim() || (turn ? "" : `הספק כתב: ${note}`);
+  await Order.updateOne(filter, {
+    ...(summary ? { $set: { "supplierOrders.$.issueSummary": summary } } : {}),
+    $push: { "supplierOrders.$.statusHistory": { status: target.part.status, at: now, note: `הספק: ${note}` } },
+  });
+  if (turn?.reply.trim()) {
+    await Outbox.create({ accountId: target.order.accountId, orderId: target.order._id, supplierId: target.part.supplierId, kind: "reply", to: from, text: turn.reply.trim() });
+    await Order.updateOne(filter, { $push: { "supplierOrders.$.conversation": { from: "bot", text: turn.reply.trim(), at: new Date() } } });
+  }
+  if (summary) {
+    await notifyOwner(target.order.accountId, `📣 *${target.part.supplierName}* – הזמנה ${target.order.number}
+${summary}
+
+${config.APP_URL}/orders/${target.order._id}`);
+  }
+}
+
+/** A WhatsApp message from the bot to the business owner (the account phone). */
+export async function notifyOwner(accountId: Types.ObjectId, text: string): Promise<void> {
+  const account = await Account.findById(accountId).select({ phone: 1 }).lean();
+  if (!account?.phone) return;
+  await Outbox.create({ accountId, kind: "reply", to: account.phone, text });
+}
+
+// ── Quiet hours: no reminders at night and on Shabbat (partners' request) ──
+
+export function isQuietTime(date = new Date()): boolean {
+  const { iso, minutes } = israelNow(date);
+  const day = weekdayOf(iso);
+  if (minutes < 7 * 60 || minutes >= 22 * 60) return true;
+  if (day === 5 && minutes >= 15 * 60) return true;
+  if (day === 6 && minutes < 20 * 60) return true;
+  return false;
 }

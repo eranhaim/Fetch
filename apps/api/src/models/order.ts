@@ -61,6 +61,10 @@ const supplierOrderSchema = new Schema(
     reminderSentAt: { type: Date, default: null },
     /** The supplier did not answer after the reminder: the owner sees an alert. */
     alertAt: { type: Date, default: null },
+    /** The chat between the bot and the supplier about this part (Claude answers the supplier). */
+    conversation: { type: [{ from: { type: String, enum: ["supplier", "bot"] }, text: String, at: Date, _id: false }], default: [] },
+    /** What the bot understood from the supplier, for the owner. */
+    issueSummary: { type: String, default: "" },
     lastError: { type: String, default: "" },
   },
   { _id: false },
@@ -75,6 +79,13 @@ const orderSchema = new Schema(
     businessName: { type: String, required: true },
     deliveryAddress: { type: String, required: true },
     generalNotes: { type: String, default: "" },
+    /** Orders by employees wait for the owner's approval before the bot sends them. */
+    approval: {
+      required: { type: Boolean, default: false },
+      status: { type: String, enum: ["pending", "approved", "rejected"], default: "approved" },
+      requestedBy: { type: String, default: "" },
+      at: { type: Date, default: null },
+    },
     vatRate: { type: Number, required: true },
     supplierOrders: { type: [supplierOrderSchema], default: [] },
     itemCount: { type: Number, required: true },

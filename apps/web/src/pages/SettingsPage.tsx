@@ -10,6 +10,7 @@ import { errorMessage, fieldErrors } from "../lib/api.ts";
 import { cn } from "../lib/cn.ts";
 import { useLogout, useMe, useUpdateAccount } from "../lib/queries.ts";
 import { useIsTeam } from "../lib/queries-extra.ts";
+import { Employees } from "../components/Employees.tsx";
 
 /** Account page. Business details are shown read-only; the Fetch team edits them (partners' request). */
 export function SettingsPage() {
@@ -43,6 +44,8 @@ export function SettingsPage() {
             </dl>
           </FormSection>
         )}
+
+        {(isTeam || me!.user.role === "owner") && <Employees />}
 
         <FormSection title="משתמש">
           <p className="text-[15px]">

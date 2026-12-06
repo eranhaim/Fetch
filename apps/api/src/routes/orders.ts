@@ -14,7 +14,7 @@ import { retryOrderSends } from "../lib/whatsapp.ts";
 import { notFound } from "../lib/errors.ts";
 import { toClient } from "../lib/serialize.ts";
 import { Order } from "../models/order.ts";
-import { cancelOrder, changeSupplierOrderItems, createOrder, updateSupplierOrderStatus } from "../services/orders.ts";
+import { cancelOrder, changeSupplierOrderItems, createOrder, decideOrder, updateSupplierOrderStatus } from "../services/orders.ts";
 
 const orderParams = z.object({ id: objectId });
 const supplierOrderParams = z.object({ id: objectId, supplierId: objectId });
@@ -81,6 +81,13 @@ export async function orderRoutes(app: FastifyInstance) {
   app.post("/api/orders/:id/suppliers/:supplierId/cancel", async (request) => {
     const { id, supplierId } = supplierOrderParams.parse(request.params);
     return { order: toClient(await cancelOrder(auth(request), id, supplierId)) };
+  });
+
+  /** The owner approves or rejects an employee's order. */
+  app.post("/api/orders/:id/approval", async (request) => {
+    const { id } = orderParams.parse(request.params);
+    const { approve } = z.object({ approve: z.boolean() }).parse(request.body);
+    return { order: toClient(await decideOrder(auth(request), id, approve)) };
   });
 
   /** Cancel the whole order (all open supplier parts). */
