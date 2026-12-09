@@ -5,7 +5,7 @@ import { config } from "../config.ts";
 import { requireAdmin } from "../lib/adminAuth.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { HttpError } from "../lib/errors.ts";
-import { botLogout, botStatus, handleIncoming } from "../lib/whatsapp.ts";
+import { botLogout, botProvider, botStatus, handleIncoming } from "../lib/whatsapp.ts";
 import { Outbox } from "../models/outbox.ts";
 
 function checkSecret(request: FastifyRequest) {
@@ -54,7 +54,8 @@ export async function whatsappRoutes(app: FastifyInstance) {
         status,
         queue: { pending, failed, sentToday },
         recentFailures: recentFailures.map((f) => ({ id: f._id.toString(), to: f.to, kind: f.kind, error: f.lastError, at: f.updatedAt })),
-        configured: Boolean(config.WHATSAPP_SERVICE_URL),
+        configured: botProvider() !== "none",
+        provider: botProvider(),
       };
     });
 

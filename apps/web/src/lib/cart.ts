@@ -60,7 +60,9 @@ export interface CartGroup {
   supplier: Supplier;
   lines: CartLine[];
   totals: Totals;
-  /** Line totals are including VAT. How much is missing (agorot, before VAT) to reach the supplier's minimum order. */
+  /** The items total including VAT (what the owner sees; the minimum order is compared with it). */
+  itemsGross: number;
+  /** How much is missing (agorot, including VAT) to reach the supplier's minimum order. */
   missingToMinimum: number;
 }
 
@@ -94,7 +96,8 @@ export function buildCart(items: Record<string, number>, catalog: CatalogRespons
       vatRate,
       supplier.deliveryFee,
     );
-    groups.push({ supplier, lines, totals, missingToMinimum: Math.max(0, supplier.minOrder - totals.itemsNet) });
+    const itemsGross = lines.reduce((sum, l) => sum + l.lineTotal, 0);
+    groups.push({ supplier, lines, totals, itemsGross, missingToMinimum: Math.max(0, supplier.minOrder - itemsGross) });
   }
   return {
     groups,

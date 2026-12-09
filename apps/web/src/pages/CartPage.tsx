@@ -49,7 +49,7 @@ export function CartPage() {
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate text-lg font-bold">{group.supplier.name}</h2>
                     <p className="text-sm text-muted tabular">
-                      {group.lines.length} מוצרים · {formatILS(group.totals.itemsNet)} לפני מע״מ
+                      {group.lines.length} מוצרים · {formatILS(group.itemsGross)}
                     </p>
                   </div>
                   <Link to={`/suppliers/${group.supplier.id}`} className="flex shrink-0 items-center gap-1 text-sm font-semibold text-brand-600 hover:underline">
@@ -67,7 +67,7 @@ export function CartPage() {
                   </AnimatePresence>
                 </ul>
                 <div className="mt-2 flex justify-between border-t border-line pt-3 text-sm">
-                  <span className="text-muted">{group.totals.deliveryFee > 0 ? `כולל משלוח ${formatILS(group.totals.deliveryFee)}` : "משלוח חינם"}</span>
+                  <span className="text-muted">{group.totals.deliveryFee > 0 ? `כולל משלוח ${formatILS(group.totals.total - group.itemsGross)}` : "משלוח חינם"}</span>
                   <span className="font-semibold tabular">סה״כ לספק: {formatILS(group.totals.total)} כולל מע״מ</span>
                 </div>
               </motion.section>

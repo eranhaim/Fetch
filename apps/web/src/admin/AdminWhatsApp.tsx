@@ -8,10 +8,11 @@ import { Badge, Skeleton } from "../components/ui/Feedback.tsx";
 import { api, errorMessage } from "../lib/api.ts";
 
 interface WhatsAppAdmin {
-  status: { state: "connected" | "qr" | "disconnected" | "unavailable"; qr?: string; phone?: string };
+  status: { state: "connected" | "qr" | "disconnected" | "unavailable"; qr?: string; phone?: string; detail?: string };
   queue: { pending: number; failed: number; sentToday: number };
   recentFailures: { id: string; to: string; kind: string; error: string; at: string }[];
   configured: boolean;
+  provider: "green" | "python" | "none";
 }
 
 /** Link the one Fetch bot number by QR code, and watch the send queue. */
@@ -40,7 +41,9 @@ export function AdminWhatsAppPage() {
             </span>
             <div className="flex-1">
               <div className="font-bold">מספר הבוט של Fetch</div>
-              <div className="text-sm text-muted">שולח את ההזמנות של כל העסקים</div>
+              <div className="text-sm text-muted">
+                שולח את ההזמנות של כל העסקים{data.provider === "green" ? " · דרך Green API" : ""}
+              </div>
             </div>
             {status.state === "connected" ? <Badge tone="success">מחובר</Badge> : status.state === "qr" ? <Badge tone="warning">ממתין לסריקה</Badge> : <Badge tone="danger">לא מחובר</Badge>}
           </div>
@@ -69,7 +72,13 @@ export function AdminWhatsAppPage() {
             <div className="mt-6 flex items-start gap-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
               <WarningIcon className="mt-0.5 size-5 shrink-0" />
               <span>
-                {data.configured ? "שירות הבוט מתחבר… אם זה נמשך, בדקו את ה-container של הבוט בשרת." : "שירות הבוט לא מוגדר בשרת (WHATSAPP_SERVICE_URL)."} עד החיבור, ההזמנות נשמרות בתור ויישלחו אוטומטית.
+                {status.detail ??
+                  (data.provider === "green"
+                    ? "מתחבר ל-Green API… אם זה נמשך, בדקו את GREEN_API_URL, GREEN_API_ID_INSTANCE ו-GREEN_API_TOKEN בשרת."
+                    : data.configured
+                      ? "שירות הבוט מתחבר… אם זה נמשך, בדקו את ה-container של הבוט בשרת."
+                      : "הבוט לא מוגדר בשרת (GREEN_API_ID_INSTANCE ו-GREEN_API_TOKEN).")}{" "}
+                עד החיבור, ההזמנות נשמרות בתור ויישלחו אוטומטית.
               </span>
             </div>
           )}

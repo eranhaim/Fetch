@@ -43,7 +43,7 @@ function ProductForm({ supplierId, categories, product, onClose }: Omit<Props, "
   const [description, setDescription] = useState(product?.description ?? "");
   const [sku, setSku] = useState(product?.sku ?? "");
   const [notes, setNotes] = useState(product?.notes ?? "");
-  const [priceIncludesVat, setPriceIncludesVat] = useState(product?.priceIncludesVat ?? false);
+  const [priceIncludesVat, setPriceIncludesVat] = useState(product?.priceIncludesVat ?? true);
   const [imageUrl, setImageUrl] = useState(product?.imageUrl ?? "");
   const [candidates, setCandidates] = useState<string[]>(product?.imageCandidates ?? []);
   const search = useSearchPhotos();
@@ -170,7 +170,7 @@ function ProductForm({ supplierId, categories, product, onClose }: Omit<Props, "
           </Field>
         </div>
 
-        <Switch checked={priceIncludesVat} onChange={setPriceIncludesVat} label="המחיר כולל מע״מ" description="כבוי = המחיר לפני מע״מ (כמו ברוב המחירונים)" />
+        <Switch checked={priceIncludesVat} onChange={setPriceIncludesVat} label="המחיר כולל מע״מ" description="מסומן כברירת מחדל. כבוי = המחיר לפני מע״מ" />
 
         <Field label="תיאור">
           {(id) => <Input id={id} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="לדוגמה: 1 ליטר, 3% שומן" />}

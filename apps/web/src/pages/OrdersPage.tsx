@@ -1,4 +1,4 @@
-import { formatDateTime, formatILS, type Order, type SupplierOrderStatus } from "@fetch/shared";
+import { formatDateTime, formatILS, ownerStatus, type Order, type OwnerStatus } from "@fetch/shared";
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -12,9 +12,10 @@ import { cn } from "../lib/cn.ts";
 import { orderStatusSummary } from "../lib/orders.ts";
 import { useOrders } from "../lib/queries.ts";
 
-const FILTERS: { id: string; label: string; match: (s: SupplierOrderStatus) => boolean }[] = [
+const FILTERS: { id: string; label: string; match: (s: OwnerStatus) => boolean }[] = [
   { id: "all", label: "הכל", match: () => true },
-  { id: "open", label: "פתוחות", match: (s) => !["supplied", "cancelled"].includes(s) },
+  { id: "pending", label: "ממתינות לאישור", match: (s) => s === "pending" || s === "failed" },
+  { id: "confirmed", label: "אושרו", match: (s) => s === "confirmed" },
   { id: "supplied", label: "סופקו", match: (s) => s === "supplied" },
   { id: "cancelled", label: "בוטלו", match: (s) => s === "cancelled" },
 ];
@@ -36,7 +37,7 @@ export function OrdersPage() {
   const visible = (orders ?? []).filter((o) => {
     if (!supplierId) return match(orderStatusSummary(o));
     const part = o.supplierOrders.find((so) => so.supplierId === supplierId);
-    return part !== undefined && match(part.status);
+    return part !== undefined && match(ownerStatus(part.status));
   });
 
   return (

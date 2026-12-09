@@ -5,7 +5,6 @@ import {
   formatILS,
   formatQty,
   formatPhone,
-  formatVatRate,
   grossPrice,
   roundQty,
   unitMeta,
@@ -123,9 +122,6 @@ export function OrderPage() {
             )}
           </div>
           <div className="space-y-1 text-[15px] md:text-end">
-            <p className="tabular">
-              <span className="text-muted">לפני מע״מ:</span> {formatILS(order.net)} · <span className="text-muted">מע״מ {formatVatRate(order.vatRate)}:</span> {formatILS(order.vat)}
-            </p>
             <p className="text-xl font-bold tabular">סה״כ כולל מע״מ {formatILS(order.total)}</p>
           </div>
         </section>
@@ -232,7 +228,7 @@ function SupplierOrderCard({ order, supplierOrder: so }: { order: Order; supplie
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface/60 px-4 py-3 text-sm md:px-5">
         <span className="text-muted tabular">
-          {so.deliveryFee > 0 && `משלוח ${formatILS(so.deliveryFee)} · `}לפני מע״מ {formatILS(so.net)}
+          {so.items.length} מוצרים{so.deliveryFee > 0 && ` · כולל משלוח ${formatILS(Math.round(so.deliveryFee * (1 + order.vatRate)))}`}
         </span>
         <span className="text-base font-bold tabular">{formatILS(so.total)} כולל מע״מ</span>
       </div>

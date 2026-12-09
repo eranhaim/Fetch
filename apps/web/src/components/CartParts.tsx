@@ -1,4 +1,4 @@
-import { formatILS, formatQty, formatVatRate, unitMeta, type Totals } from "@fetch/shared";
+import { formatILS, formatQty, formatVatRate, itemsGross, unitMeta, type Totals } from "@fetch/shared";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import type { CartGroup, CartLine } from "../lib/cart.ts";
@@ -32,7 +32,7 @@ export function CartLineRow({ line }: { line: CartLine; category?: string }) {
 
 export function MinimumWarning({ group }: { group: CartGroup }) {
   if (group.missingToMinimum <= 0) return null;
-  const progress = Math.min(1, group.totals.itemsNet / group.supplier.minOrder);
+  const progress = Math.min(1, group.itemsGross / group.supplier.minOrder);
   return (
     <div className="rounded-2xl bg-amber-50 p-3.5 text-sm text-amber-900">
       <div className="flex items-center gap-2">
@@ -57,13 +57,17 @@ function Row({ label, value, strong, className }: { label: ReactNode; value: Rea
   );
 }
 
+/** The cart summary: the only place that shows amounts before VAT (partners' request). */
 export function TotalsBox({ totals, vatRate, itemCount, children }: { totals: Totals; vatRate: number; itemCount?: number; children?: ReactNode }) {
+  const deliveryGross = Math.round(totals.deliveryFee * (1 + vatRate));
   return (
     <div className="space-y-2.5">
-      <Row label={itemCount !== undefined ? `מוצרים (${formatQty(itemCount)})` : "מוצרים"} value={formatILS(totals.itemsNet)} />
-      {totals.deliveryFee > 0 && <Row label="דמי משלוח" value={formatILS(totals.deliveryFee)} />}
-      <Row label="סה״כ לפני מע״מ" value={formatILS(totals.net)} />
-      <Row label={`מע״מ (${formatVatRate(vatRate)})`} value={formatILS(totals.vat)} />
+      <Row label={itemCount !== undefined ? `מוצרים (${formatQty(itemCount)})` : "מוצרים"} value={formatILS(itemsGross(totals, vatRate))} />
+      {totals.deliveryFee > 0 && <Row label="דמי משלוח" value={formatILS(deliveryGross)} />}
+      <div className="space-y-1.5 rounded-2xl bg-white/70 px-3 py-2.5 text-sm">
+        <Row label="סה״כ לפני מע״מ" value={formatILS(totals.net)} className="text-sm" />
+        <Row label={`מע״מ (${formatVatRate(vatRate)})`} value={formatILS(totals.vat)} className="text-sm" />
+      </div>
       <div className="border-t border-dashed border-line pt-2.5">
         <Row label="סה״כ כולל מע״מ" value={formatILS(totals.total)} strong />
       </div>

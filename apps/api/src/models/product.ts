@@ -13,7 +13,7 @@ const productSchema = new Schema(
     /** The quantity that one "+" adds (for example 50 cups). */
     step: { type: Number, default: 1 },
     price: { type: Number, required: true },
-    priceIncludesVat: { type: Boolean, default: false },
+    priceIncludesVat: { type: Boolean, default: true },
     previousPrice: { type: Number, default: null },
     priceChangedAt: { type: Date, default: null },
     sku: { type: String, default: "" },

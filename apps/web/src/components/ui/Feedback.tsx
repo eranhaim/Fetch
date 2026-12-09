@@ -1,4 +1,4 @@
-import { supplierOrderStatusMeta, type StatusTone } from "@fetch/shared";
+import { ownerStatusMeta, supplierOrderStatusMeta, type StatusTone } from "@fetch/shared";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -66,8 +66,9 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Status
   );
 }
 
-export function StatusBadge({ status, className }: { status: string; className?: string }) {
-  const meta = supplierOrderStatusMeta(status);
+/** The business sees three statuses (pending, approved, supplied); `detailed` shows the bot status (admin). */
+export function StatusBadge({ status, detailed, className }: { status: string; detailed?: boolean; className?: string }) {
+  const meta = detailed ? supplierOrderStatusMeta(status) : ownerStatusMeta(status);
   return (
     <Badge tone={meta.tone} className={className}>
       {meta.label}

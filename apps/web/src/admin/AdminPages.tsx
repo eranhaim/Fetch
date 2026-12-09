@@ -349,7 +349,7 @@ export function BusinessDetailPage() {
                 <span className="font-semibold">#{o.number}</span>
                 <span className="text-muted">{formatDateTime(o.createdAt)}</span>
                 <span className="flex-1 truncate text-muted">{o.supplierOrders.map((s) => s.supplierName).join(", ")}</span>
-                <StatusBadge status={o.supplierOrders[0]?.status ?? "pending_send"} className="hidden sm:inline-flex" />
+                <StatusBadge detailed status={o.supplierOrders[0]?.status ?? "pending_send"} className="hidden sm:inline-flex" />
                 <span className="font-semibold tabular">{formatILS(o.total)}</span>
               </li>
             ))}

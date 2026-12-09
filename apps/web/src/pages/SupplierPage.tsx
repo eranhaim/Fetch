@@ -9,7 +9,7 @@ import { ProductSheet } from "../components/ProductSheet.tsx";
 import { EmptyState, Skeleton } from "../components/ui/Feedback.tsx";
 import { Page, container } from "../components/ui/Page.tsx";
 import { SupplierCover, SupplierLogo } from "../components/Visuals.tsx";
-import { useCartSummary } from "../lib/cart.ts";
+import { useCartSummary, useVatRate } from "../lib/cart.ts";
 import { groupByCategory, normalizeText } from "../lib/catalog.ts";
 import { cn } from "../lib/cn.ts";
 import { useCatalog } from "../lib/queries.ts";
@@ -19,6 +19,7 @@ export function SupplierPage() {
   const navigate = useNavigate();
   const { data: catalog, isPending } = useCatalog();
   const cart = useCartSummary();
+  const vatRate = useVatRate();
   const isTeam = useIsTeam();
   const [query, setQuery] = useState("");
   const [openProduct, setOpenProduct] = useState<string | null>(null);
@@ -64,7 +65,7 @@ export function SupplierPage() {
   const meta = supplierCategoryMeta(supplier.category);
   const next = nextDeliveryDate(supplier.deliveryDays, supplier.orderCutoffTime);
   const group = cart.groups.find((g) => g.supplier.id === supplier.id);
-  const progress = supplier.minOrder > 0 && group ? Math.min(1, group.totals.itemsNet / supplier.minOrder) : 0;
+  const progress = supplier.minOrder > 0 && group ? Math.min(1, group.itemsGross / supplier.minOrder) : 0;
   const selected = products.find((p) => p.id === openProduct);
 
   const jumpTo = (category: string) => {
@@ -112,7 +113,7 @@ export function SupplierPage() {
           )}
           {supplier.orderCutoffTime && <InfoPill icon={<ClockIcon className="size-4" />}>הזמנה עד {supplier.orderCutoffTime}</InfoPill>}
           {next && <InfoPill highlight icon={<TruckIcon className="size-4" />}>אספקה הבאה: {formatDeliveryShort(next)}</InfoPill>}
-          <InfoPill icon={<TruckIcon className="size-4" />}>{supplier.deliveryFee > 0 ? `משלוח ${formatILS(supplier.deliveryFee)}` : "משלוח חינם"}</InfoPill>
+          <InfoPill icon={<TruckIcon className="size-4" />}>{supplier.deliveryFee > 0 ? `משלוח ${formatILS(Math.round(supplier.deliveryFee * (1 + vatRate)))}` : "משלוח חינם"}</InfoPill>
           {supplier.paymentTerms && <InfoPill icon={<PaymentIcon className="size-4" />}>{supplier.paymentTerms}</InfoPill>}
           {supplier.whatsappPhone && <InfoPill icon={<PhoneIcon className="size-4" />}>{formatPhone(supplier.whatsappPhone)}</InfoPill>}
         </div>

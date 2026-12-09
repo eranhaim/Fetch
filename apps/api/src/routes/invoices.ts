@@ -8,6 +8,8 @@ import { checkInvoiceAgainstOrders, isAiEnabled } from "../lib/ai.ts";
 import { Order } from "../models/order.ts";
 import { Outbox } from "../models/outbox.ts";
 import { notifyOwner } from "../lib/whatsapp.ts";
+import { markPartSupplied } from "../services/delivery.ts";
+import type { Types } from "mongoose";
 import type { FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
@@ -58,6 +60,8 @@ export async function checkInvoice(invoiceId: string, log?: FastifyBaseLogger): 
     if (!match) return void (await setCheck({ status: "no_order", summary: result.summary }));
     const mismatch = !result.matches && result.discrepancies.length > 0;
     await setCheck({ status: mismatch ? "mismatch" : "ok", orderId: match.order._id, orderNumber: match.order.number, summary: result.summary, discrepancies: result.discrepancies });
+    // The invoice comes with the goods: the order part is "supplied".
+    await markPartSupplied(match.order._id, invoice.supplierId, "סופקה (התקבלה חשבונית)");
     if (mismatch) {
       const lines = result.discrepancies.map((d) => `${d.product}: ${d.issue}`);
       // Partners: tell both sides, and keep talking with the supplier (his replies go to the bot chat).
@@ -78,6 +82,31 @@ ${lines.map((l) => `• ${l}`).join("\n")}
     log?.warn({ err: error, invoiceId }, "invoice check failed");
     await setCheck({ status: "failed", summary: "הבדיקה נכשלה. נסו שוב." });
   }
+}
+
+/** Stores an invoice photo (as a readable JPEG, up to 2400 px) or PDF in the private folder. */
+export async function saveInvoiceFile(accountId: Types.ObjectId, buffer: Buffer, mimeType: string): Promise<{ key: string; mime: string }> {
+  let mime = mimeType;
+  let output: Buffer;
+  let ext: string;
+  if (mime === "application/pdf") {
+    output = buffer;
+    ext = "pdf";
+  } else if (mime.startsWith("image/")) {
+    try {
+      output = await sharp(buffer, { limitInputPixels: 80_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+    } catch {
+      throw new HttpError(400, "הקובץ אינו תמונה תקינה");
+    }
+    mime = "image/jpeg";
+    ext = "jpg";
+  } else {
+    throw new HttpError(400, "ניתן להעלות תמונה או PDF");
+  }
+  const key = `${accountId.toString()}/${randomUUID()}.${ext}`;
+  await mkdir(path.dirname(filePath(key)), { recursive: true });
+  await writeFile(filePath(key), output);
+  return { key, mime };
 }
 
 /** "החשבוניות שלי": photos of supplier invoices, filed by month and supplier, exported as one PDF. */
@@ -102,28 +131,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const month = monthKey.safeParse(field("month")).success ? field("month") : israelNow().iso.slice(0, 7);
     if (supplierId && !(await Supplier.exists({ _id: supplierId, accountId }))) throw notFound("הספק");
 
-    const buffer = await file.toBuffer();
-    let mime = file.mimetype;
-    let output: Buffer;
-    let ext: string;
-    if (mime === "application/pdf") {
-      output = buffer;
-      ext = "pdf";
-    } else if (mime.startsWith("image/")) {
-      try {
-        // Keep invoices readable: up to 2400 px, JPEG.
-        output = await sharp(buffer, { limitInputPixels: 80_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
-      } catch {
-        throw new HttpError(400, "הקובץ אינו תמונה תקינה");
-      }
-      mime = "image/jpeg";
-      ext = "jpg";
-    } else {
-      throw new HttpError(400, "ניתן להעלות תמונה או PDF");
-    }
-    const key = `${accountId.toString()}/${randomUUID()}.${ext}`;
-    await mkdir(path.dirname(filePath(key)), { recursive: true });
-    await writeFile(filePath(key), output);
+    const { key, mime } = await saveInvoiceFile(accountId, await file.toBuffer(), file.mimetype);
     const invoice = await Invoice.create({ accountId, supplierId: supplierId || null, month, note: field("note").slice(0, 300), fileKey: key, mime });
     void checkInvoice(invoice._id.toString(), request.log);
     const { fileKey: _omit, ...rest } = invoice.toObject();

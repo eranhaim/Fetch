@@ -86,7 +86,8 @@ export async function priceListRoutes(app: FastifyInstance) {
     for (const row of rows) {
       const supplier = supplierFor(row.supplier);
       const price = shekelsToAgorot(row.price);
-      const priceIncludesVat = row.price_includes_vat ?? false;
+      // Partners: almost all price lists include VAT, so that is the default when the file does not say.
+      const priceIncludesVat = row.price_includes_vat ?? true;
       const base = {
         name: row.name.trim(),
         price,

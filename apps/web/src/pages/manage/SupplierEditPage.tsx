@@ -177,7 +177,7 @@ function SupplierForm({ supplierId, initial, products }: { supplierId?: string; 
 
           <FormSection title="תנאי הזמנה">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="מינימום הזמנה (לפני מע״מ)" error={errors.minOrder}>
+              <Field label="מינימום הזמנה (כולל מע״מ)" error={errors.minOrder}>
                 {(id) => <MoneyInput id={id} value={form.minOrder} onValueChange={(v) => set("minOrder", v)} />}
               </Field>
               <Field label="דמי משלוח (לפני מע״מ)" error={errors.deliveryFee}>

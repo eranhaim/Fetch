@@ -60,10 +60,9 @@ export function lineTotal(line: PricedLine): number {
   return Math.round(line.unitPrice * line.quantity);
 }
 
-/** The line total before VAT. */
-export function lineNet(line: PricedLine, vatRate: number): number {
-  const gross = line.unitPrice * line.quantity;
-  return Math.round(line.priceIncludesVat ? gross / (1 + vatRate) : gross);
+/** The line total including VAT: the unit price the owner sees, times the quantity. */
+export function lineGross(line: PricedLine, vatRate: number): number {
+  return Math.round(grossPrice(line.unitPrice, line.priceIncludesVat, vatRate) * line.quantity);
 }
 
 export interface Totals {
@@ -78,12 +77,22 @@ export interface Totals {
   total: number;
 }
 
+/**
+ * The total including VAT is the sum of the prices the owner sees (prices include VAT, partners' request),
+ * so a 340 ₪ product costs exactly 340 ₪. The amounts before VAT come from that total.
+ */
 export function computeTotals(lines: PricedLine[], vatRate: number, deliveryFee = 0): Totals {
-  const itemsNet = lines.reduce((sum, line) => sum + lineNet(line, vatRate), 0);
+  const itemsGross = lines.reduce((sum, line) => sum + lineGross(line, vatRate), 0);
   const fee = lines.length > 0 ? deliveryFee : 0;
+  const total = itemsGross + Math.round(fee * (1 + vatRate));
+  const itemsNet = Math.round(itemsGross / (1 + vatRate));
   const net = itemsNet + fee;
-  const vat = Math.round(net * vatRate);
-  return { itemsNet, deliveryFee: fee, net, vat, total: net + vat };
+  return { itemsNet, deliveryFee: fee, net, vat: total - net, total };
+}
+
+/** Items total including VAT (the total without the delivery fee). */
+export function itemsGross(totals: Totals, vatRate: number): number {
+  return totals.total - Math.round(totals.deliveryFee * (1 + vatRate));
 }
 
 export function sumTotals(list: Totals[]): Totals {

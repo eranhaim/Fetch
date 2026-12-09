@@ -7,10 +7,13 @@ import { config } from "../config.ts";
 import { Order } from "../models/order.ts";
 import { Outbox } from "../models/outbox.ts";
 import { Supplier } from "../models/supplier.ts";
+import { markDeliveredParts } from "../services/delivery.ts";
 import { HttpError } from "./errors.ts";
+import { greenEnabled, greenLogout, greenSend, greenStatus } from "./greenapi.ts";
 
 /**
- * The Fetch WhatsApp bot: one number, linked by QR code, run by the Python service in apps/whatsapp.
+ * The Fetch WhatsApp bot: one number, linked by QR code. Two providers:
+ * Green API (when GREEN_API_* is set), or the Python service in apps/whatsapp.
  * The API never waits for WhatsApp: messages go to the outbox, and this worker sends them.
  */
 
@@ -19,9 +22,13 @@ export interface BotStatus {
   state: BotState;
   qr?: string;
   phone?: string;
+  /** Why the bot is not connected, in Hebrew (Green API only). */
+  detail?: string;
 }
 
-const enabled = () => Boolean(config.WHATSAPP_SERVICE_URL && config.WHATSAPP_SECRET);
+export const botProvider = (): "green" | "python" | "none" =>
+  greenEnabled() ? "green" : config.WHATSAPP_SERVICE_URL && config.WHATSAPP_SECRET ? "python" : "none";
+const enabled = () => botProvider() !== "none";
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${config.WHATSAPP_SERVICE_URL}${path}`, {
@@ -38,9 +45,10 @@ let cachedStatus: { at: number; value: BotStatus } | null = null;
 
 export async function botStatus(fresh = false): Promise<BotStatus> {
   if (!enabled()) return { state: "unavailable" };
-  if (!fresh && cachedStatus && Date.now() - cachedStatus.at < 5_000) return cachedStatus.value;
+  // Green API allows one state request per second: even a "fresh" status may be 1.5 seconds old.
+  if (cachedStatus && Date.now() - cachedStatus.at < (fresh ? 1_500 : 5_000)) return cachedStatus.value;
   try {
-    const value = await call<BotStatus>("/status");
+    const value = botProvider() === "green" ? await greenStatus() : await call<BotStatus>("/status");
     cachedStatus = { at: Date.now(), value };
     return value;
   } catch {
@@ -51,7 +59,8 @@ export async function botStatus(fresh = false): Promise<BotStatus> {
 }
 
 export async function botLogout(): Promise<void> {
-  await call("/logout", { method: "POST" });
+  if (botProvider() === "green") await greenLogout();
+  else await call("/logout", { method: "POST" });
   cachedStatus = null;
 }
 
@@ -62,6 +71,7 @@ const POLLS = {
 
 /** Sends a text, and a poll under it when asked (the "button" of a regular WhatsApp number). Returns all message ids. */
 async function sendText(to: string, text: string, poll: "" | "approve" | "ack" = ""): Promise<string[]> {
+  if (botProvider() === "green") return greenSend(to, text, poll ? POLLS[poll] : undefined);
   const body = { to, text, ...(poll ? { poll: POLLS[poll] } : {}) };
   const result = await call<{ id: string; pollId?: string }>("/send", { method: "POST", body: JSON.stringify(body) });
   return [result.id, ...(result.pollId ? [result.pollId] : [])];
@@ -179,12 +189,17 @@ async function remindAndAlert(): Promise<void> {
 export function startOutboxWorker(logger: FastifyBaseLogger): () => void {
   log = logger;
   const reminders = setInterval(() => void remindAndAlert().catch((e) => log?.error(e)), 60_000);
+  // Confirmed orders whose delivery day has passed become "סופקה".
+  const delivered = () => void markDeliveredParts().catch((e) => log?.error(e));
+  const deliveries = setInterval(delivered, 10 * 60_000);
+  setTimeout(delivered, 30_000);
   // A job that was "sending" when the server stopped goes back to the queue.
   void Outbox.updateMany({ status: "sending" }, { $set: { status: "pending" } }).catch(() => undefined);
   const timer = setInterval(() => void tick().catch((e) => log?.error(e)), 4_000);
   return () => {
     clearInterval(timer);
     clearInterval(reminders);
+    clearInterval(deliveries);
   };
 }
 

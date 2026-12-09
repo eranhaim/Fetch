@@ -112,5 +112,38 @@ export function supplierOrderStatusMeta(id: string) {
   return SUPPLIER_ORDER_STATUSES.find((s) => s.id === id) ?? SUPPLIER_ORDER_STATUSES[0];
 }
 
+/**
+ * What the business sees: three main statuses (partners' request), plus "cancelled" and a send failure.
+ * The detailed statuses above stay for the bot and the admin.
+ */
+export const OWNER_STATUSES = [
+  { id: "pending", label: "ממתינה לאישור", tone: "warning" },
+  { id: "confirmed", label: "אושרה", tone: "info" },
+  { id: "supplied", label: "סופקה", tone: "success" },
+  { id: "cancelled", label: "בוטלה", tone: "neutral" },
+  { id: "failed", label: "תקלה בשליחה", tone: "danger" },
+] as const satisfies readonly { id: string; label: string; tone: StatusTone }[];
+export type OwnerStatus = (typeof OWNER_STATUSES)[number]["id"];
+
+/** Detailed status → the status the business sees. Also accepts an owner status (returns it as is). */
+export function ownerStatus(status: string): OwnerStatus {
+  switch (status) {
+    case "confirmed":
+    case "supplied":
+    case "cancelled":
+    case "failed":
+      return status;
+    case "cancel_pending":
+      return "cancelled";
+    default:
+      return "pending";
+  }
+}
+
+export function ownerStatusMeta(status: string) {
+  const id = ownerStatus(status);
+  return OWNER_STATUSES.find((s) => s.id === id)!;
+}
+
 /** Statuses after which the owner can no longer send the order. */
 export const CLOSED_STATUSES: readonly SupplierOrderStatus[] = ["supplied", "cancelled", "cancel_pending"];

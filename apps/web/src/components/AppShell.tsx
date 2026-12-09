@@ -104,7 +104,7 @@ function DesktopHeader() {
             )}
           >
             <CartIcon className="size-[18px]" />
-            {cart.itemCount > 0 ? <span className="tabular">{formatILS(cart.totals.net)}</span> : <span>הסל</span>}
+            {cart.itemCount > 0 ? <span className="tabular">{formatILS(cart.totals.total)}</span> : <span>הסל</span>}
           </Link>
         </nav>
       </div>
@@ -166,7 +166,7 @@ function CartBar() {
                 {cart.groups.length} {cart.groups.length === 1 ? "ספק" : "ספקים"}
               </span>
             </span>
-            <span className="text-[16px] font-bold tabular">{formatILS(cart.totals.net)}</span>
+            <span className="text-[16px] font-bold tabular">{formatILS(cart.totals.total)}</span>
           </Link>
         </motion.div>
       )}

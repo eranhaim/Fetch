@@ -1,4 +1,4 @@
-import { roundQty, type CatalogResponse, type Order, type SupplierOrderStatus } from "@fetch/shared";
+import { ownerStatus, roundQty, type CatalogResponse, type Order, type OwnerStatus } from "@fetch/shared";
 
 /** Adds the quantities of `extra` to the cart items. */
 export function mergeItems(current: Record<string, number>, extra: Record<string, number>): Record<string, number> {
@@ -7,16 +7,15 @@ export function mergeItems(current: Record<string, number>, extra: Record<string
   return merged;
 }
 
-/** One status for the whole order, from the statuses of its supplier parts. */
-export function orderStatusSummary(order: Pick<Order, "supplierOrders">): SupplierOrderStatus {
-  const statuses = order.supplierOrders.map((s) => s.status);
+/** One status for the whole order (what the business sees), from the statuses of its supplier parts. */
+export function orderStatusSummary(order: Pick<Order, "supplierOrders">): OwnerStatus {
+  const statuses = order.supplierOrders.map((s) => ownerStatus(s.status));
   if (statuses.includes("failed")) return "failed";
-  if (statuses.includes("pending_send")) return "pending_send";
   const open = statuses.filter((s) => s !== "cancelled");
   if (open.length === 0) return "cancelled";
   if (open.every((s) => s === "supplied")) return "supplied";
   if (open.every((s) => s === "confirmed" || s === "supplied")) return "confirmed";
-  return "sent";
+  return "pending";
 }
 
 /**

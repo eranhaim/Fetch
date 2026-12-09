@@ -16,6 +16,14 @@ const envSchema = z.object({
   WHATSAPP_SERVICE_URL: z.string().optional(),
   /** Shared secret between the API and the WhatsApp service. */
   WHATSAPP_SECRET: z.string().optional(),
+  /**
+   * Green API (green-api.com) instance for the Fetch bot number. When both are set, the API talks to
+   * Green API directly and the Python service is not used. Set them only on ONE server (one reader per instance).
+   */
+  GREEN_API_ID_INSTANCE: z.string().optional(),
+  GREEN_API_TOKEN: z.string().optional(),
+  /** The instance's apiUrl from the Green API console (for example https://7103.api.greenapi.com). */
+  GREEN_API_URL: z.string().default("https://api.green-api.com"),
   /** Public address of the app, for links in WhatsApp messages. */
   APP_URL: z.string().default("https://fetch.64.176.175.97.nip.io"),
   TRUST_PROXY: z
