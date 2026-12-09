@@ -25,6 +25,14 @@ export function AdminWhatsAppPage() {
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["admin", "whatsapp"] });
   const logout = useMutation({ mutationFn: () => api("/admin/whatsapp/logout", { method: "POST" }), onSuccess: refresh });
+  const newQr = useMutation({
+    mutationFn: () => api("/admin/whatsapp/new-qr", { method: "POST" }),
+    onSuccess: () => {
+      toast.success("מבקש קוד חדש…");
+      setTimeout(refresh, 2_500);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const retry = useMutation({ mutationFn: () => api<{ retried: number }>("/admin/whatsapp/retry-failed", { method: "POST" }), onSuccess: refresh });
 
   if (isPending || !data) return <Skeleton className="h-96 rounded-3xl" />;
@@ -64,8 +72,11 @@ export function AdminWhatsAppPage() {
               <ol className="space-y-1 text-start text-sm text-ink/80">
                 <li>1. בטלפון של הבוט: וואטסאפ ← הגדרות ← מכשירים מקושרים.</li>
                 <li>2. "קישור מכשיר", וסרקו את הקוד.</li>
-                <li>3. הקוד מתחלף כל כמה שניות – זה תקין.</li>
+                <li>3. הקוד מתחלף לבד כל 20 שניות. אם הסריקה לא עובדת, לחצו "קוד חדש".</li>
               </ol>
+              <Button variant="outline" size="sm" loading={newQr.isPending} onClick={() => newQr.mutate()}>
+                קוד חדש
+              </Button>
             </div>
           )}
           {(status.state === "disconnected" || status.state === "unavailable") && (
@@ -79,6 +90,11 @@ export function AdminWhatsAppPage() {
                       ? "שירות הבוט מתחבר… אם זה נמשך, בדקו את ה-container של הבוט בשרת."
                       : "הבוט לא מוגדר בשרת (GREEN_API_ID_INSTANCE ו-GREEN_API_TOKEN).")}{" "}
                 עד החיבור, ההזמנות נשמרות בתור ויישלחו אוטומטית.
+                {data.configured && (
+                  <Button variant="outline" size="sm" className="mt-3 block" loading={newQr.isPending} onClick={() => newQr.mutate()}>
+                    קוד QR חדש
+                  </Button>
+                )}
               </span>
             </div>
           )}

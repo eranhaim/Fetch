@@ -5,7 +5,7 @@ import { config } from "../config.ts";
 import { requireAdmin } from "../lib/adminAuth.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { HttpError } from "../lib/errors.ts";
-import { botLogout, botProvider, botStatus, handleIncoming } from "../lib/whatsapp.ts";
+import { botLogout, botNewQr, botProvider, botStatus, handleIncoming } from "../lib/whatsapp.ts";
 import { Outbox } from "../models/outbox.ts";
 
 function checkSecret(request: FastifyRequest) {
@@ -61,6 +61,11 @@ export async function whatsappRoutes(app: FastifyInstance) {
 
     admin.post("/api/admin/whatsapp/logout", async () => {
       await botLogout();
+      return { ok: true };
+    });
+
+    admin.post("/api/admin/whatsapp/new-qr", async () => {
+      await botNewQr();
       return { ok: true };
     });
 

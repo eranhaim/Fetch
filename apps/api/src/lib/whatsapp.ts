@@ -48,7 +48,8 @@ export async function botStatus(fresh = false): Promise<BotStatus> {
   // Green API allows one state request per second: even a "fresh" status may be 1.5 seconds old.
   if (cachedStatus && Date.now() - cachedStatus.at < (fresh ? 1_500 : 5_000)) return cachedStatus.value;
   try {
-    const value = botProvider() === "green" ? await greenStatus() : await call<BotStatus>("/status");
+    // watch=1: the admin page is open, so the Python service starts a new pairing when the QR code expired.
+    const value = botProvider() === "green" ? await greenStatus() : await call<BotStatus>(fresh ? "/status?watch=1" : "/status");
     cachedStatus = { at: Date.now(), value };
     return value;
   } catch {
@@ -56,6 +57,12 @@ export async function botStatus(fresh = false): Promise<BotStatus> {
     cachedStatus = { at: Date.now(), value };
     return value;
   }
+}
+
+/** A new QR code now (admin button). Green API gives a new code on every request; the Python service restarts. */
+export async function botNewQr(): Promise<void> {
+  cachedStatus = null;
+  if (botProvider() === "python") await call("/restart", { method: "POST" });
 }
 
 export async function botLogout(): Promise<void> {

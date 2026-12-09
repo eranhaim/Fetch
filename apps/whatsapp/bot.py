@@ -4,8 +4,10 @@ Fetch WhatsApp bot: one Fetch number, linked by QR code as a WhatsApp "linked de
 HTTP API (internal Docker network only, every call needs the X-Fetch-Secret header):
   GET  /health   -> {"ok": true}                       (no secret; for the Docker health check)
   GET  /status   -> {"state": "connected"|"qr"|"disconnected", "qr": "<svg data uri>", "phone": "9725..."}
+                    ?watch=1 (the admin page is open): an expired QR code starts a new pairing.
   POST /send     {"to": "9725...", "text": "..."} -> {"id": "<message id>"}
   POST /logout   -> {"ok": true}   (unlinks the device; a new QR appears)
+  POST /restart  -> {"ok": true}   (new connection, so a new QR code when not linked)
 
 Incoming private text messages are posted to the Fetch API (API_EVENTS_URL) as
   {"type": "message", "from": "<phone>", "text": "...", "quotedId": "<id of the quoted message>"}.
@@ -20,11 +22,12 @@ import os
 import threading
 import time
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import segno
 from neonize.client import NewClient
-from neonize.events import ConnectedEv, LoggedOutEv, MessageEv
+from neonize.events import ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv
 from neonize.utils import build_jid
 from neonize.utils.enum import VoteType
 
@@ -37,6 +40,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("fetch-bot")
 
 state = {"state": "disconnected", "qr": None, "phone": None}
+# QR codes: WhatsApp gives about 6 (the first lasts 60 s, the next 20 s each), then stops the pairing, and
+# neonize's connect() does not return. So an expired code means a restart (see restart_soon).
+qr_info = {"at": 0.0, "count": 0, "paired_at": 0.0}
+down_since = time.time()
+restarting = threading.Event()
 
 # Poll options the API can ask for. WhatsApp sends a vote as the SHA-256 of the option text.
 POLL_OPTIONS = ["✅ מאשר", "⚠️ יש בעיה", "✅ קיבלתי"]
@@ -46,8 +54,37 @@ client: NewClient | None = None
 
 
 def set_state(**values):
+    global down_since
     with lock:
+        if values.get("state") != "connected" and state["state"] == "connected":
+            down_since = time.time()
+        if values.get("qr"):
+            qr_info["at"] = time.time()
+            qr_info["count"] += 1
         state.update(values)
+
+
+def needs_new_connection() -> bool:
+    """True when the QR code on the admin page has expired, or the bot has been down for a while."""
+    with lock:
+        current = state["state"]
+    now = time.time()
+    if current == "connected" or now - qr_info["paired_at"] < 60:
+        return False  # Connected, or a phone just scanned the code: do not break the pairing.
+    if current == "qr":
+        valid = 62 if qr_info["count"] <= 1 else 22
+        return now - qr_info["at"] > valid
+    return now - down_since > 15
+
+
+def restart_soon(reason: str) -> None:
+    """Exits the process after the HTTP reply. Docker (restart: unless-stopped) starts it again in a few
+    seconds with a new connection: with a linked session it reconnects, else new QR codes arrive."""
+    if restarting.is_set():
+        return
+    restarting.set()
+    log.info("restarting for a new connection: %s", reason)
+    threading.Timer(0.5, lambda: os._exit(0)).start()
 
 
 def post_event(payload: dict) -> None:
@@ -84,6 +121,11 @@ def make_client() -> NewClient:
             pass
         set_state(state="connected", qr=None, phone=phone)
         log.info("connected as %s", phone)
+
+    @bot.event(PairStatusEv)
+    def on_paired(_c: NewClient, _event: PairStatusEv) -> None:
+        qr_info["paired_at"] = time.time()
+        log.info("QR code scanned, pairing")
 
     @bot.event(LoggedOutEv)
     def on_logged_out(_c: NewClient, _event: LoggedOutEv) -> None:
@@ -161,7 +203,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True})
         if not self.authorized():
             return None
-        if self.path == "/status":
+        url = urlsplit(self.path)
+        if url.path == "/status":
+            watched = parse_qs(url.query).get("watch") == ["1"]
+            if watched and (restarting.is_set() or needs_new_connection()):
+                restart_soon("the QR code expired while the admin page is open")
+                return self.reply(200, {"state": "disconnected", "detail": "יוצר קוד QR חדש…"})
             with lock:
                 return self.reply(200, dict(state))
         return self.reply(404, {"error": "not found"})
@@ -198,6 +245,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:  # noqa: BLE001
                 log.warning("logout failed: %s", error)
             set_state(state="disconnected", qr=None, phone=None)
+            restart_soon("logout")
+            return self.reply(200, {"ok": True})
+        if self.path == "/restart":
+            restart_soon("asked from the admin page")
             return self.reply(200, {"ok": True})
         return self.reply(404, {"error": "not found"})
 
